@@ -1861,7 +1861,8 @@ document.addEventListener('click', function(ev) {
 
         private static string GetFallbackMinimalTemplate()
         {
-            return @"<!DOCTYPE html>
+            return @"<!-- saved from url=(0014)about:internet -->
+<!DOCTYPE html>
 <html lang=""fa"" dir=""rtl"">
 <head>
 <meta charset=""utf-8"">

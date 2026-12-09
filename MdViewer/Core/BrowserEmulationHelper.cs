@@ -27,11 +27,18 @@ namespace MdViewer.Core
                 SetFeatureDword(@"Software\Microsoft\Internet Explorer\Main\FeatureControl\FEATURE_GPU_RENDERING", exeName, 1);
                 SetFeatureDword(@"Software\Microsoft\Internet Explorer\Main\FeatureControl\FEATURE_NINPUT_LEGACYMODE", exeName, 0);
 
+                // Allow active content (our own generated scripts/fonts) when rendering
+                // local preview HTML files, instead of Trident's yellow LMZ information bar.
+                SetFeatureDword(@"Software\Microsoft\Internet Explorer\Main\FeatureControl\FEATURE_LOCALMACHINE_LOCKDOWN", exeName, 2);
+                SetFeatureDword(@"Software\Microsoft\Internet Explorer\Main\FeatureControl\FEATURE_LOCALMACHINE_LOCKDOWN_UI", exeName, 2);
+
                 // Also register .vshost.exe when debugging inside Visual Studio
                 if (!exeName.EndsWith(".vshost.exe", StringComparison.OrdinalIgnoreCase))
                 {
                     string vshostName = Path.GetFileNameWithoutExtension(exeName) + ".vshost.exe";
                     SetFeatureDword(@"Software\Microsoft\Internet Explorer\Main\FeatureControl\FEATURE_BROWSER_EMULATION", vshostName, 11001);
+                    SetFeatureDword(@"Software\Microsoft\Internet Explorer\Main\FeatureControl\FEATURE_LOCALMACHINE_LOCKDOWN", vshostName, 2);
+                    SetFeatureDword(@"Software\Microsoft\Internet Explorer\Main\FeatureControl\FEATURE_LOCALMACHINE_LOCKDOWN_UI", vshostName, 2);
                 }
             }
             catch
