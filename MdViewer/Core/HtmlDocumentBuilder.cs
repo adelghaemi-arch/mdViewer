@@ -1038,6 +1038,22 @@ ul.md-task-list { list-style: none; padding-right: 6px; padding-left: 6px; }
   background: #1e293b;
   color: #cbd5e1;
 }
+/* === IE11-specific compatibility (no flex gap / inset / min() support) === */
+header.top .actions > .icon-btn { margin-left: 8px; }
+header.top .actions > .icon-btn:last-child { margin-left: 0; }
+header.top .menu-btn { margin-right: 8px; }
+header.top .titles { flex: 1 1 auto; }
+header.top { justify-content: space-between; }
+ol.toc a > * { margin-left: 8px; }
+ol.toc a > *:last-child { margin-left: 0; }
+.doc-head > * { margin-left: 12px; }
+.doc-head > *:last-child { margin-left: 0; }
+h2 > * { margin-left: 6px; }
+h2 > *:last-child { margin-left: 0; }
+#drawer { top: 0; right: 0; bottom: 0; left: 0; }
+#drawer .panel { width: 320px; max-width: 85vw; }
+aside.sidebar { position: static; }
+.md-task-label input[type='checkbox'] { margin: 0 6px; vertical-align: middle; }
 kbd {
   display: inline-block;
   padding: 1px 6px;
