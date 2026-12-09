@@ -21,6 +21,16 @@ namespace MdViewer
                 return;
             }
 
+            // Headless live-viewer DOM/paint probe executed inside the real WPF WebBrowser (IE11/Trident):
+            // MdViewer.exe docs\README.md --live-dom-check -o diag.txt
+            if (IsCliLiveDomCheckInvocation(args))
+            {
+                BrowserEmulationHelper.EnsureModernBrowserEmulation();
+                RunCliLiveDomCheck(args);
+                base.OnStartup(e);
+                return;
+            }
+
             // Headless CLI export mode:
             // MdViewer.exe docs\README.md --export [--discover all|same_dir|single] [-o out.html] [-t custom_template.html]
             if (IsCliExportInvocation(args))
@@ -48,6 +58,172 @@ namespace MdViewer
             var mainWindow = new MainWindow(initialFile);
             MainWindow = mainWindow;
             mainWindow.Show();
+        }
+
+        private static bool IsCliLiveDomCheckInvocation(string[] args)
+        {
+            foreach (string arg in args)
+            {
+                if (string.Equals(arg, "--live-dom-check", StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Renders the live-viewer HTML inside the real WPF WebBrowser control (same engine the
+        /// app uses interactively — IE11/Trident) and records per-element diagnostics (innerText,
+        /// computed color/background/font-family/size/weight, bounding rect) for inline &lt;code&gt;
+        /// elements, the body, and the first &lt;mark&gt; into a UTF-8 text file for CI inspection.
+        /// </summary>
+        private void RunCliLiveDomCheck(string[] args)
+        {
+            string inputMd = null;
+            string outputTxt = null;
+
+            for (int i = 0; i < args.Length; i++)
+            {
+                string a = args[i];
+                if (string.Equals(a, "--live-dom-check", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+                if ((string.Equals(a, "-o", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(a, "--output", StringComparison.OrdinalIgnoreCase)) && i + 1 < args.Length)
+                {
+                    outputTxt = args[++i];
+                    continue;
+                }
+                if (!a.StartsWith("-", StringComparison.Ordinal) && inputMd == null)
+                {
+                    inputMd = a.Trim('"');
+                }
+            }
+
+            string tempHtmlPath = null;
+            try
+            {
+                if (string.IsNullOrWhiteSpace(inputMd) || !File.Exists(inputMd))
+                {
+                    File.WriteAllText(outputTxt ?? "livedom.txt", "error=input md missing", Encoding.UTF8);
+                    Shutdown(1);
+                    return;
+                }
+
+                string markdown = File.ReadAllText(Path.GetFullPath(inputMd), Encoding.UTF8);
+                var parser = new MarkdownParser();
+                MarkdownRenderResult parsed = parser.Parse(markdown);
+
+                string baseDir = Path.GetDirectoryName(Path.GetFullPath(inputMd));
+                var options = new ViewerRenderOptions
+                {
+                    FontFamily = "Vazirmatn FD",
+                    FontSizePx = 18,
+                    IsRtl = true,
+                    UsePersianDigits = true,
+                    IsDarkTheme = false, // probe the default light theme path too
+                    BaseDirectory = baseDir,
+                    FontsDirectory = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Assets", "Fonts"),
+                    CurrentFilePath = Path.GetFullPath(inputMd)
+                };
+
+                string html = HtmlDocumentBuilder.BuildFullDocument(parsed, options);
+                tempHtmlPath = Path.Combine(Path.GetTempPath(), "mdviewer_livedom_" + Guid.NewGuid().ToString("N") + ".html");
+                File.WriteAllText(tempHtmlPath, html, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+
+                var browser = new System.Windows.Controls.WebBrowser();
+                var window = new Window
+                {
+                    Content = browser,
+                    Width = 1024,
+                    Height = 768,
+                    ShowInTaskbar = false,
+                    ShowActivated = false,
+                    WindowStyle = WindowStyle.None,
+                    Visibility = Visibility.Hidden
+                };
+
+                bool finished = false;
+
+                browser.LoadCompleted += (sender, lcArgs) =>
+                {
+                    if (finished) return;
+                    string diag;
+                    try
+                    {
+                        const string js =
+                            "(function(){" +
+                            "function cs(el){return el.currentStyle||window.getComputedStyle(el,null);}" +
+                            "var out=[];" +
+                            "var codes=document.getElementsByTagName('code');" +
+                            "out.push('codeCount='+codes.length);" +
+                            "for(var i=0;i<Math.min(codes.length,6);i++){" +
+                            "var c=codes[i],s=cs(c),r=c.getBoundingClientRect();" +
+                            "var t=(c.innerText||c.textContent||'').replace(/\\s+/g,' ');" +
+                            "out.push('code['+i+'] text=['+t+'] w='+Math.round(r.width)+' h='+Math.round(r.height)" +
+                            "+' color='+s.color+' bg='+s.backgroundColor+' font='+s.fontFamily" +
+                            "+' size='+s.fontSize+' weight='+s.fontWeight+' visibility='+s.visibility);" +
+                            "}" +
+                            "var bodyS=cs(document.body);" +
+                            "out.push('body font='+bodyS.fontFamily+' size='+bodyS.fontSize+' weight='+bodyS.fontWeight);" +
+                            "var marks=document.getElementsByTagName('mark');" +
+                            "out.push('markCount='+marks.length);" +
+                            "if(marks.length){var ms=cs(marks[0]);" +
+                            "out.push('mark0 text=['+(marks[0].innerText||'').replace(/\\s+/g,' ')+'] color='+ms.color+' bg='+ms.backgroundColor);}" +
+                            "return out.join('\\n');" +
+                            "})()";
+                        diag = browser.InvokeScript("eval", new object[] { js }) as string;
+                        if (diag == null)
+                        {
+                            diag = "invokeScript returned null";
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        diag = "script-error=" + ex.Message;
+                    }
+
+                    try
+                    {
+                        File.WriteAllText(outputTxt ?? "livedom.txt", diag ?? "no-diagnostics", Encoding.UTF8);
+                    }
+                    catch (Exception ex)
+                    {
+                        File.WriteAllText("livedom-error.txt", ex.ToString(), Encoding.UTF8);
+                    }
+
+                    finished = true;
+                    try { if (tempHtmlPath != null && File.Exists(tempHtmlPath)) File.Delete(tempHtmlPath); } catch { }
+                    Shutdown(0);
+                };
+
+                var timer = new System.Windows.Threading.DispatcherTimer
+                {
+                    Interval = TimeSpan.FromSeconds(45)
+                };
+                timer.Tick += (s, t) =>
+                {
+                    timer.Stop();
+                    if (!finished)
+                    {
+                        try { File.WriteAllText(outputTxt ?? "livedom.txt", "error=timeout waiting for LoadCompleted", Encoding.UTF8); } catch { }
+                        Shutdown(7);
+                    }
+                };
+                timer.Start();
+
+                window.Show();
+                browser.Navigate(new Uri(tempHtmlPath));
+            }
+            catch (Exception ex)
+            {
+                try
+                {
+                    File.WriteAllText(outputTxt ?? "livedom.txt", "exception=" + ex, Encoding.UTF8);
+                }
+                catch { }
+                Shutdown(2);
+            }
         }
 
         private static bool IsCliPreviewCheckInvocation(string[] args)

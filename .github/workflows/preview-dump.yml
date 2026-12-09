@@ -20,39 +20,20 @@ jobs:
         shell: pwsh
         run: msbuild MdViewer.sln /p:Configuration=Release /p:Platform="Any CPU" /v:minimal
 
-      - name: Generate preview.html and run headless Edge diagnostics
+      - name: Run live-viewer WebBrowser DOM probe and emit diagnostics
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           $exe = (Resolve-Path "MdViewer/bin/Release/MdViewer.exe").Path
           $sample = (Resolve-Path "Samples/جداول-پیشرفته.md").Path
-          $out = (Join-Path (Resolve-Path "dist").Path "preview.html")
-          $p = Start-Process -FilePath $exe -ArgumentList @($sample, "--preview-check", "-o", $out) -Wait -PassThru
-          Write-Host "preview-check exit=$($p.ExitCode) bytes=$((Get-Item $out).Length)"
-          Write-Host "::error file=preview.html::hasDynamic=$((Get-Content $out -Raw).Contains('id="mdv-dynamic-style"'))"
-
-          # Build a diagnostic copy: append an ES5 diagnostic script before </body>
-          $html = Get-Content $out -Raw -Encoding UTF8
-          $b64 = 'PHNjcmlwdD4Kd2luZG93LmFkZEV2ZW50TGlzdGVuZXIoJ2xvYWQnLCBmdW5jdGlvbiAoKSB7CiAgdmFyIG91dCA9IFtdOwogIGZ1bmN0aW9uIGNzKGVsKSB7IHJldHVybiBlbC5jdXJyZW50U3R5bGUgfHwgd2luZG93LmdldENvbXB1dGVkU3R5bGUoZWwsIG51bGwpOyB9CiAgdmFyIGNvZGVzID0gZG9jdW1lbnQucXVlcnlTZWxlY3RvckFsbCgnY29kZScpOwogIG91dC5wdXNoKCdjb2RlQ291bnQ9JyArIGNvZGVzLmxlbmd0aCk7CiAgZm9yICh2YXIgaSA9IDA7IGkgPCBNYXRoLm1pbihjb2Rlcy5sZW5ndGgsIDQpOyBpKyspIHsKICAgIHZhciBjID0gY29kZXNbaV0sIHMgPSBjcyhjKSwgciA9IGMuZ2V0Qm91bmRpbmdDbGllbnRSZWN0KCk7CiAgICBvdXQucHVzaCgnY29kZVsnICsgaSArICddIHRleHQ9WycgKyAoYy5pbm5lclRleHQgfHwgYy50ZXh0Q29udGVudCkgKyAnXSB3PScgKyBNYXRoLnJvdW5kKHIud2lkdGgpICsKICAgICAgJyBjb2xvcj0nICsgcy5jb2xvciArICcgYmc9JyArIHMuYmFja2dyb3VuZENvbG9yICsgJyBmb250PScgKyBzLmZvbnRGYW1pbHkgKwogICAgICAnIHNpemU9JyArIHMuZm9udFNpemUgKyAnIHdlaWdodD0nICsgcy5mb250V2VpZ2h0ICsgJyBkaXNwbGF5PScgKyBzLmRpc3BsYXkpOwogIH0KICB2YXIgYm9keUNTID0gY3MoZG9jdW1lbnQuYm9keSk7CiAgb3V0LnB1c2goJ2JvZHkgZm9udD0nICsgYm9keUNTLmZvbnRGYW1pbHkgKyAnIHNpemU9JyArIGJvZHlDUy5mb250U2l6ZSArICcgd2VpZ2h0PScgKyBib2R5Q1MuZm9udFdlaWdodCk7CiAgdmFyIG1hcmtzID0gZG9jdW1lbnQucXVlcnlTZWxlY3RvckFsbCgnbWFyaycpOwogIG91dC5wdXNoKCdtYXJrQ291bnQ9JyArIG1hcmtzLmxlbmd0aCk7CiAgdmFyIHByZSA9IGRvY3VtZW50LmNyZWF0ZUVsZW1lbnQoJ3ByZScpOwogIHByZS5pZCA9ICdtZHZkaWFnJzsKICBwcmUudGV4dENvbnRlbnQgPSAnTURWRElBR1xuJyArIG91dC5qb2luKCdcbicpOwogIGRvY3VtZW50LmJvZHkuYXBwZW5kQ2hpbGQocHJlKTsKfSwgZmFsc2UpOwo8L3NjcmlwdD4K'
-          $diag = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($b64))
-          $idx = $html.LastIndexOf('</body>', [System.StringComparison]::OrdinalIgnoreCase)
-          $html2 = $html.Substring(0, $idx) + $diag + $html.Substring($idx)
-          $diagOut = Join-Path (Resolve-Path "dist").Path "preview_diag.html"
-          [System.IO.File]::WriteAllText($diagOut, $html2, (New-Object System.Text.UTF8Encoding($false)))
-
-          $edge = @(
-            "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe",
-            "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe"
-          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
-          Write-Host "edge=$edge"
-          $dom = & $edge --headless=new --disable-gpu --virtual-time-budget=9000 --dump-dom "file:///$($diagOut -replace '\\','/')" 2>$null
-          $joined = ($dom -join "`n")
-          $m = [regex]::Match($joined, 'MDVDIAG[\s\S]*?</pre>')
-          if ($m.Success) {
-            $lines = ($m.Value -replace '</pre>','' -replace '<pre[^>]*>','') -split "`n"
-            foreach ($ln in $lines) { if ($ln.Trim()) { Write-Host "::error file=diag::$($ln.Trim())" } }
+          $diag = (Join-Path (Resolve-Path "dist").Path "livedom.txt")
+          $p = Start-Process -FilePath $exe -ArgumentList @("`"$sample`"", "--live-dom-check", "-o", "`"$diag`"") -Wait -PassThru -NoNewWindow
+          Write-Host "live-dom-check exit=$($p.ExitCode)"
+          if (Test-Path $diag) {
+            Get-Content $diag -Raw | ForEach-Object { Write-Host "==== livedom.txt ====" ; Write-Host $_ }
+            foreach ($ln in (Get-Content $diag -Encoding UTF8)) {
+              if ($ln.Trim()) { Write-Host "::error file=livedom::$($ln.Trim())" }
+            }
           } else {
-            Write-Host "::error file=diag::NO DIAG PRE FOUND; dom tail:"
-            $tail = $joined.Substring([Math]::Max(0, $joined.Length - 800))
-            Write-Host "::error file=diag::$($tail -replace '`r|`n',' ')"
+            Write-Host "::error file=livedom::diag file was not created; exit=$($p.ExitCode)"
           }
