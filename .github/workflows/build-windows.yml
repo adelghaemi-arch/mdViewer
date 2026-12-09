@@ -1,0 +1,35 @@
+name: Build Windows App (.NET Framework 4.5)
+
+on:
+  push:
+    branches: [ "**" ]
+  pull_request:
+    branches: [ "main", "master" ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Build MdViewer (.NET Framework 4.5 Release)
+        run: msbuild MdViewer.sln /p:Configuration=Release /p:Platform="Any CPU" /v:normal
+
+      - name: Package Portable Release Folder
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist/MdViewer-Portable | Out-Null
+          Copy-Item -Recurse -Force MdViewer/bin/Release/* dist/MdViewer-Portable/
+          Compress-Archive -Path dist/MdViewer-Portable/* -DestinationPath dist/MdViewer-Windows-net45.zip
+
+      - name: Upload Compiled Windows App Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MdViewer-Windows-net45
+          path: dist/MdViewer-Windows-net45.zip

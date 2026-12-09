@@ -1,0 +1,17 @@
+# Binaries & Build outputs
+[Bb]in/
+[Oo]bj/
+[Dd]ist/
+[Oo]ut/
+
+# Visual Studio user/cache files
+.vs/
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+
+# OS / Temp
+Thumbs.db
+.DS_Store
+__pycache__/

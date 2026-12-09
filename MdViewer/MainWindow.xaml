@@ -1,0 +1,342 @@
+<Window x:Class="MdViewer.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="نمایشگر حرفه‌ای مارک‌داون — MD Viewer"
+        Width="1260"
+        Height="820"
+        MinWidth="860"
+        MinHeight="560"
+        WindowStartupLocation="CenterScreen"
+        FlowDirection="RightToLeft"
+        FontFamily="{StaticResource VazirmatnUiFont}"
+        Icon="pack://application:,,,/Assets/app.ico"
+        AllowDrop="True"
+        PreviewDragOver="Window_PreviewDragOver"
+        Drop="Window_Drop"
+        KeyDown="Window_KeyDown">
+
+    <Grid Background="#F1F5F9">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- ==================== TOP COMMAND TOOLBAR ==================== -->
+        <Border Grid.Row="0"
+                Background="{StaticResource ToolbarBgBrush}"
+                BorderBrush="{StaticResource ToolbarBorderBrush}"
+                BorderThickness="0,0,0,1"
+                Padding="12,8">
+            <WrapPanel VerticalAlignment="Center" ItemHeight="34">
+                <!-- App Brand Badge -->
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,10,0">
+                    <Image Source="pack://application:,,,/Assets/app-icon.png"
+                           Width="26" Height="26"
+                           Margin="0,0,7,0"
+                           RenderOptions.BitmapScalingMode="HighQuality"/>
+                    <TextBlock Text="MD Viewer"
+                               Foreground="#F8FAFC"
+                               FontWeight="Bold"
+                               FontSize="14.5"
+                               VerticalAlignment="Center"/>
+                </StackPanel>
+
+                <!-- File Actions -->
+                <Button x:Name="BtnOpenFile"
+                        Style="{StaticResource PrimaryToolbarButtonStyle}"
+                        Click="BtnOpenFile_Click"
+                        ToolTip="باز کردن فایل مارک‌داون (Ctrl+O)">
+                    <TextBlock Text="📂 باز کردن فایل"/>
+                </Button>
+
+                <Button x:Name="BtnOpenFolder"
+                        Style="{StaticResource ToolbarButtonStyle}"
+                        Click="BtnOpenFolder_Click"
+                        ToolTip="باز کردن پوشه مستندات">
+                    <TextBlock Text="📁 پوشه"/>
+                </Button>
+
+                <Button x:Name="BtnSampleDocs"
+                        Style="{StaticResource ToolbarButtonStyle}"
+                        Click="BtnSampleDocs_Click"
+                        ToolTip="بارگذاری مستندات نمونه فارسی (با جدول و لینک بین فایل‌ها)">
+                    <TextBlock Text="✨ مستند نمونه"/>
+                </Button>
+
+                <!-- Navigation History (Back / Forward / Reload) -->
+                <Border Width="1" Background="#334155" Margin="8,5"/>
+
+                <Button x:Name="BtnNavBack"
+                        Style="{StaticResource ToolbarButtonStyle}"
+                        Click="BtnNavBack_Click"
+                        IsEnabled="False"
+                        ToolTip="بازگشت به سند قبلی (Alt + Right)">
+                    <TextBlock Text="→ قبلی"/>
+                </Button>
+
+                <Button x:Name="BtnNavForward"
+                        Style="{StaticResource ToolbarButtonStyle}"
+                        Click="BtnNavForward_Click"
+                        IsEnabled="False"
+                        ToolTip="رفتن به سند بعدی (Alt + Left)">
+                    <TextBlock Text="بعدی ←"/>
+                </Button>
+
+                <Button x:Name="BtnReload"
+                        Style="{StaticResource ToolbarButtonStyle}"
+                        Click="BtnReload_Click"
+                        ToolTip="بارگذاری مجدد فایل (F5)">
+                    <TextBlock Text="↻ بازخوانی"/>
+                </Button>
+
+                <!-- Typography: Font Selector & Size -->
+                <Border Width="1" Background="#334155" Margin="8,5"/>
+
+                <TextBlock Text="فونت:"
+                           Foreground="#94A3B8"
+                           FontSize="12.5"
+                           VerticalAlignment="Center"
+                           Margin="2,0,5,0"/>
+
+                <ComboBox x:Name="CmbFontFamily"
+                          Width="185"
+                          Height="28"
+                          VerticalContentAlignment="Center"
+                          Margin="2,0,6,0"
+                          SelectionChanged="CmbFontFamily_SelectionChanged"
+                          ToolTip="انتخاب فونت نمایش مارک‌داون (شامل Vazirmatn توکار و تمام فونت‌های ویندوز)"/>
+
+                <Button Style="{StaticResource ToolbarButtonStyle}"
+                        Click="BtnFontSmaller_Click"
+                        ToolTip="کوچک‌تر کردن اندازه قلم (Ctrl+-)">
+                    <TextBlock Text="A-"/>
+                </Button>
+
+                <Border Background="#0F172A"
+                        BorderBrush="#334155"
+                        BorderThickness="1"
+                        CornerRadius="6"
+                        Padding="8,2"
+                        Margin="2,3"
+                        VerticalAlignment="Center">
+                    <TextBlock x:Name="TxtFontSize"
+                               Text="۱۶"
+                               Foreground="#38BDF8"
+                               FontWeight="Bold"
+                               FontSize="12.5"
+                               VerticalAlignment="Center"/>
+                </Border>
+
+                <Button Style="{StaticResource ToolbarButtonStyle}"
+                        Click="BtnFontLarger_Click"
+                        ToolTip="بزرگ‌تر کردن اندازه قلم (Ctrl++)">
+                    <TextBlock Text="A+"/>
+                </Button>
+
+                <!-- Direction, Persian Digits, Theme, Print/Export -->
+                <Border Width="1" Background="#334155" Margin="8,5"/>
+
+                <ToggleButton x:Name="TglRtl"
+                              Style="{StaticResource ToolbarToggleStyle}"
+                              IsChecked="True"
+                              Click="TglRtl_Click"
+                              ToolTip="تغییر جهت چیدمان صفحه (راست‌به‌چپ RTL / چپ‌به‌راست LTR)">
+                    <TextBlock x:Name="TxtDirectionLabel" Text="جهت: راست‌به‌چپ (RTL)"/>
+                </ToggleButton>
+
+                <ToggleButton x:Name="TglPersianDigits"
+                              Style="{StaticResource ToolbarToggleStyle}"
+                              IsChecked="True"
+                              Click="TglPersianDigits_Click"
+                              ToolTip="تبدیل خودکار اعداد متن و جداول به ارقام فارسی (۰۱۲۳۴۵۶۷۸۹)">
+                    <TextBlock Text="اعداد فارسی (۱۲۳)"/>
+                </ToggleButton>
+
+                <ToggleButton x:Name="TglDarkTheme"
+                              Style="{StaticResource ToolbarToggleStyle}"
+                              IsChecked="False"
+                              Click="TglDarkTheme_Click"
+                              ToolTip="تغییر پوسته مطالعه (روشن / تاریک)">
+                    <TextBlock x:Name="TxtThemeLabel" Text="🌙 حالت شب"/>
+                </ToggleButton>
+
+                <ToggleButton x:Name="TglSidebar"
+                              Style="{StaticResource ToolbarToggleStyle}"
+                              IsChecked="True"
+                              Click="TglSidebar_Click"
+                              ToolTip="نمایش / پنهان‌سازی پنل فهرست مطالب و فایل‌ها">
+                    <TextBlock Text="📑 پنل کناری"/>
+                </ToggleButton>
+
+                <Button Style="{StaticResource PrimaryToolbarButtonStyle}"
+                        Click="BtnExportHtml_Click"
+                        ToolTip="تبدیل فایل مارک‌داون اصلی و لینک‌های آن به HTML آفلاین تک‌فایلی (در کنار فایل سورس)">
+                    <TextBlock Text="🔨 ساخت HTML آفلاین"/>
+                </Button>
+
+                <Button Style="{StaticResource ToolbarButtonStyle}"
+                        Click="BtnPrint_Click"
+                        ToolTip="چاپ یا ذخیره PDF (Ctrl+P)">
+                    <TextBlock Text="🖨️ چاپ"/>
+                </Button>
+            </WrapPanel>
+        </Border>
+
+        <!-- ==================== MAIN WORKSPACE (SIDEBAR + WEB VIEWER) ==================== -->
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition x:Name="ColSidebar" Width="290" MinWidth="200" MaxWidth="480"/>
+                <ColumnDefinition x:Name="ColSplitter" Width="5"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+
+            <!-- Right Sidebar (in RTL FlowDirection, Column 0 appears on the RIGHT!) -->
+            <Border x:Name="SidebarPanel"
+                    Grid.Column="0"
+                    Background="{StaticResource SidebarBgBrush}"
+                    BorderBrush="{StaticResource SidebarBorderBrush}"
+                    BorderThickness="0,0,1,0">
+                <TabControl x:Name="SidebarTabs"
+                            Background="Transparent"
+                            BorderThickness="0"
+                            Padding="4">
+                    <!-- Tab 1: Table of Contents -->
+                    <TabItem Header="📑 سرفصل‌ها">
+                        <Grid Margin="4,8,4,4">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="*"/>
+                            </Grid.RowDefinitions>
+                            <TextBlock Grid.Row="0"
+                                       Text="فهرست مطالب سند فعلی:"
+                                       Foreground="#64748B"
+                                       FontSize="12"
+                                       Margin="6,0,6,8"/>
+                            <ListBox x:Name="LstHeadings"
+                                     Grid.Row="1"
+                                     BorderThickness="0"
+                                     Background="Transparent"
+                                     HorizontalContentAlignment="Stretch"
+                                     SelectionChanged="LstHeadings_SelectionChanged">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Padding="{Binding IndentMargin}" CornerRadius="6" Margin="0,1">
+                                            <TextBlock Text="{Binding DisplayTitle}"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       Foreground="#1E293B"
+                                                       FontSize="13"
+                                                       ToolTip="{Binding DisplayTitle}"/>
+                                        </Border>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                        </Grid>
+                    </TabItem>
+
+                    <!-- Tab 2: Markdown Files in Current Folder -->
+                    <TabItem Header="📁 فایل‌های هم‌پوشه">
+                        <Grid Margin="4,8,4,4">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="*"/>
+                            </Grid.RowDefinitions>
+                            <TextBlock x:Name="TxtCurrentFolderName"
+                                       Grid.Row="0"
+                                       Text="فایل‌های مارک‌داون پوشه:"
+                                       Foreground="#64748B"
+                                       FontSize="12"
+                                       TextTrimming="CharacterEllipsis"
+                                       Margin="6,0,6,8"/>
+                            <ListBox x:Name="LstFolderFiles"
+                                     Grid.Row="1"
+                                     BorderThickness="0"
+                                     Background="Transparent"
+                                     SelectionChanged="LstFolderFiles_SelectionChanged">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Orientation="Horizontal" Margin="2,3">
+                                            <TextBlock Text="📄 " VerticalAlignment="Center"/>
+                                            <TextBlock Text="{Binding FileName}"
+                                                       Foreground="#0F172A"
+                                                       FontSize="13"
+                                                       VerticalAlignment="Center"
+                                                       ToolTip="{Binding FullPath}"/>
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                        </Grid>
+                    </TabItem>
+
+                    <!-- Tab 3: Recent Files -->
+                    <TabItem Header="🕒 اخیر">
+                        <Grid Margin="4,8,4,4">
+                            <ListBox x:Name="LstRecentFiles"
+                                     BorderThickness="0"
+                                     Background="Transparent"
+                                     SelectionChanged="LstRecentFiles_SelectionChanged">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Margin="2,4">
+                                            <TextBlock Text="{Binding FileName}"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="#0F172A"
+                                                       FontSize="13"/>
+                                            <TextBlock Text="{Binding DirectoryName}"
+                                                       Foreground="#64748B"
+                                                       FontSize="11"
+                                                       FlowDirection="LeftToRight"
+                                                       TextTrimming="CharacterEllipsis"/>
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                        </Grid>
+                    </TabItem>
+                </TabControl>
+            </Border>
+
+            <!-- Resizable Splitter -->
+            <GridSplitter x:Name="MainSplitter"
+                          Grid.Column="1"
+                          Width="5"
+                          HorizontalAlignment="Stretch"
+                          VerticalAlignment="Stretch"
+                          Background="#E2E8F0"/>
+
+            <!-- Web-rendered Markdown Surface (wrapped in LeftToRight container so IE11 WebBrowser never mirrors bitmaps) -->
+            <Border Grid.Column="2"
+                    FlowDirection="LeftToRight"
+                    Background="#F8FAFC">
+                <WebBrowser x:Name="MarkdownBrowser"
+                            Navigating="MarkdownBrowser_Navigating"
+                            LoadCompleted="MarkdownBrowser_LoadCompleted"/>
+            </Border>
+        </Grid>
+
+        <!-- ==================== BOTTOM STATUS BAR ==================== -->
+        <Border Grid.Row="2"
+                Background="#0F172A"
+                BorderBrush="#1E293B"
+                BorderThickness="0,1,0,0"
+                Padding="14,5">
+            <DockPanel LastChildFill="True">
+                <StackPanel DockPanel.Dock="Left" Orientation="Horizontal">
+                    <TextBlock x:Name="TxtStats"
+                               Text="آماده نمایش"
+                               Foreground="#38BDF8"
+                               FontSize="12"
+                               VerticalAlignment="Center"/>
+                </StackPanel>
+                <TextBlock x:Name="TxtStatusPath"
+                           Text="فایل مارک‌داون خود را باز کنید یا با کشیدن و رها کردن (Drag &amp; Drop) اینجا بیندازید."
+                           Foreground="#CBD5E1"
+                           FontSize="12"
+                           TextTrimming="CharacterEllipsis"
+                           VerticalAlignment="Center"
+                           Margin="0,0,16,0"/>
+            </DockPanel>
+        </Border>
+    </Grid>
+</Window>
