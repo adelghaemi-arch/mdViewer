@@ -110,8 +110,13 @@ namespace MdViewer.Core
             sb.Append("section.doc h3 { font-size: 1.05em !important; line-height: 1.55 !important; }");
             sb.Append("section.doc h4, section.doc h5, section.doc h6 { font-size: 0.98em !important; }");
             sb.Append("section.doc table { font-size: 0.92em !important; }");
-            sb.Append("section.doc pre { font-size: 0.86em !important; font-family: Consolas, 'Cascadia Mono', 'Courier New', monospace !important; direction: ltr !important; text-align: left !important; }");
-            sb.Append("section.doc pre code, section.doc code.md-inline-code, section.doc code { font-family: Consolas, 'Cascadia Mono', 'Courier New', monospace, ").Append(fontStackCss).AppendLine(" !important; }");
+            // Code must never depend on per-glyph fallback into an embedded web font
+            // (Trident paints nothing for glyphs missing from the primary family when they
+            // have to be supplied by an @font-face resource). Tahoma covers both Latin and
+            // Persian/Arabic and ships with every Windows installation, so keep the entire
+            // stack local-only; embedded Vazirmatn stays last as a pure bonus.
+            sb.Append("section.doc pre { font-size: 0.86em !important; font-family: Consolas, 'Courier New', Tahoma, monospace !important; direction: ltr !important; text-align: left !important; }");
+            sb.Append("section.doc pre code, section.doc code.md-inline-code, section.doc code { font-family: Consolas, 'Cascadia Mono', 'Courier New', Tahoma, ").Append(fontStackCss).AppendLine(" !important; }");
 
             // Direction-aware alignment for tables, lists, blockquotes, alerts, and sidebar border
             sb.Append("th, td { text-align: ").Append(align).AppendLine("; }");
@@ -385,8 +390,10 @@ namespace MdViewer.Core
                             }
                             else
                             {
+                                // Absolute file URI so the link works even if the base tag is dropped/ignored
+                                // (percent-encoding is handled by the Uri itself, unlike hand-rolled EscapeDataString).
                                 sb.Append("<li><a href=\"")
-                                  .Append(HttpUtility.HtmlEncode(Uri.EscapeDataString(fileName)))
+                                  .Append(HttpUtility.HtmlEncode(new Uri(Path.GetFullPath(candidate)).AbsoluteUri))
                                   .Append("\"><span class=\"toc-num\">↗</span><span>")
                                   .Append(HttpUtility.HtmlEncode(display))
                                   .AppendLine("</span></a></li>");
