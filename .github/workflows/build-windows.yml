@@ -33,19 +33,19 @@ jobs:
       - name: Smoke-test CLI Offline HTML Export on Samples
         shell: pwsh
         run: |
-          $exe = Resolve-Path "MdViewer/bin/Release/MdViewer.exe"
-          $tpl = Resolve-Path "MdViewer/bin/Release/template.html"
-          Write-Host "Built executable: $exe"
-          Write-Host "Bundled template: $tpl"
-          & $exe "Samples/راهنمای-سریع.md" --export --discover all -o "dist/smoke-test.html" | Out-Null
-          Start-Sleep -Seconds 2
-          if (-not (Test-Path "dist/smoke-test.html")) {
-            Write-Error "Offline HTML export smoke test failed to produce dist/smoke-test.html"
+          $exe = (Resolve-Path "MdViewer/bin/Release/MdViewer.exe").Path
+          $tpl = (Resolve-Path "MdViewer/bin/Release/template.html").Path
+          $sample = (Resolve-Path "Samples/راهنمای-اصلی.md").Path
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $outHtml = Join-Path (Resolve-Path "dist").Path "smoke-test.html"
+          $p = Start-Process -FilePath $exe -ArgumentList @($sample, "--export", "--discover", "all", "-o", $outHtml) -Wait -PassThru
+          if ($p.ExitCode -ne 0 -or -not (Test-Path $outHtml)) {
+            Write-Output "::error::Offline HTML export smoke test failed (ExitCode=$($p.ExitCode))"
             exit 1
           }
-          $size = (Get-Item "dist/smoke-test.html").Length
+          $size = (Get-Item $outHtml).Length
           Write-Host "Smoke-test HTML generated successfully ($size bytes)"
-          Remove-Item "dist/smoke-test.html" -Force
+          Remove-Item $outHtml -Force
 
       - name: Package Portable Release Folder
         shell: pwsh
