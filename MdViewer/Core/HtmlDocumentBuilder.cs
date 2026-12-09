@@ -1,6 +1,10 @@
 using System;
+using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
+using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Web;
 
 namespace MdViewer.Core
@@ -14,6 +18,7 @@ namespace MdViewer.Core
         public bool IsDarkTheme { get; set; }
         public string BaseDirectory { get; set; }
         public string FontsDirectory { get; set; }
+        public string CurrentFilePath { get; set; }
 
         public ViewerRenderOptions()
         {
@@ -25,83 +30,45 @@ namespace MdViewer.Core
         }
     }
 
+    /// <summary>
+    /// Renders live Markdown documents directly through MdViewer/template.html so the live
+    /// desktop viewer matches the offline single-file HTML template pixel-for-pixel, while
+    /// adding full compatibility for WPF WebBrowser (IE11/Trident) AND dynamic live updates
+    /// for Font Family, Font Size, RTL/LTR Direction, Persian Digits, Dark/Light Theme,
+    /// and seamless .md link navigation.
+    /// </summary>
     public static class HtmlDocumentBuilder
     {
-        public static string BuildFullDocument(MarkdownRenderResult parsed, ViewerRenderOptions options)
-        {
-            if (options == null)
-                options = new ViewerRenderOptions();
+        private static readonly object FontCacheLock = new object();
+        private static string _cachedFontsDir;
+        private static string _cachedFontFaceCss;
 
-            string bodyHtml = parsed != null ? parsed.Html : string.Empty;
-            if (options.UsePersianDigits)
-            {
-                bodyHtml = PersianDigitsHelper.ConvertHtmlTextDigitsToPersian(bodyHtml);
-            }
+        private static readonly Regex HeadingTagRegex = new Regex(
+            @"<h([1-6])\s+id=""([^""]+)""[^>]*>([\s\S]*?)<a\s+class=""md-heading-anchor""[\s\S]*?</a>\s*</h\1>",
+            RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
-            string dir = options.IsRtl ? "rtl" : "ltr";
-            string lang = options.IsRtl ? "fa" : "en";
-            string themeAttr = options.IsDarkTheme ? "dark" : "light";
-            string title = (parsed != null && !string.IsNullOrWhiteSpace(parsed.DocumentTitle))
-                ? parsed.DocumentTitle
-                : "نمایشگر مارک‌داون";
+        private static readonly Regex EditableBlockTagRegex = new Regex(
+            @"<(p|li|blockquote)(\b[^>]*)>",
+            RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
-            string baseTag = string.Empty;
-            if (!string.IsNullOrWhiteSpace(options.BaseDirectory) && Directory.Exists(options.BaseDirectory))
-            {
-                string folderPath = options.BaseDirectory;
-                if (!folderPath.EndsWith(Path.DirectorySeparatorChar.ToString()))
-                    folderPath += Path.DirectorySeparatorChar;
-                string baseUri = new Uri(folderPath).AbsoluteUri;
-                baseTag = "<base href=\"" + HttpUtility.HtmlEncode(baseUri) + "\" />";
-            }
+        private static readonly Regex HtmlImgSrcRegex = new Regex(
+            @"(<img\s+[^>]*?\bsrc="")([^""]+)("")",
+            RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
-            string fontFaceCss = BuildEmbeddedFontFaceCss(options.FontsDirectory);
-            string selectedFontCss = BuildFontStackCss(options.FontFamily, options.UsePersianDigits);
-
-            var sb = new StringBuilder(bodyHtml.Length + 12000);
-            sb.AppendLine("<!DOCTYPE html>");
-            sb.Append("<html lang=\"").Append(lang).Append("\" dir=\"").Append(dir).Append("\" data-theme=\"").Append(themeAttr).AppendLine("\">");
-            sb.AppendLine("<head>");
-            sb.AppendLine("<meta charset=\"utf-8\" />");
-            sb.AppendLine("<meta http-equiv=\"X-UA-Compatible\" content=\"IE=edge\" />");
-            sb.AppendLine("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />");
-            if (!string.IsNullOrEmpty(baseTag))
-                sb.AppendLine(baseTag);
-            sb.Append("<title>").Append(HttpUtility.HtmlEncode(title)).AppendLine("</title>");
-            sb.AppendLine("<style>");
-            sb.AppendLine(fontFaceCss);
-            sb.Append(":root { --md-font-family: ").Append(selectedFontCss)
-              .Append("; --md-font-size: ").Append(options.FontSizePx).AppendLine("px; }");
-            sb.AppendLine(GetStylesheet());
-            sb.AppendLine("</style>");
-            sb.AppendLine("</head>");
-            sb.AppendLine("<body>");
-            sb.AppendLine("<main class=\"md-page\">");
-            sb.AppendLine("<article id=\"md-root\" class=\"markdown-body\">");
-            sb.AppendLine(bodyHtml);
-            sb.AppendLine("</article>");
-            sb.AppendLine("</main>");
-            sb.AppendLine("<script>");
-            sb.AppendLine(GetClientScript());
-            sb.AppendLine("</script>");
-            sb.AppendLine("</body>");
-            sb.AppendLine("</html>");
-
-            return sb.ToString();
-        }
-
-        private static string BuildFontStackCss(string chosenFont, bool usePersianDigits)
+        public static string BuildFontStackCss(string chosenFont, bool usePersianDigits)
         {
             if (string.IsNullOrWhiteSpace(chosenFont) ||
                 chosenFont.Equals("Vazirmatn FD", StringComparison.OrdinalIgnoreCase) ||
-                chosenFont.Equals("Vazirmatn (اعداد فارسی)", StringComparison.OrdinalIgnoreCase))
+                chosenFont.Equals("Vazirmatn (اعداد فارسی)", StringComparison.OrdinalIgnoreCase) ||
+                chosenFont.Equals("Vazirmatn (پیش‌فرض - اعداد فارسی)", StringComparison.OrdinalIgnoreCase))
             {
                 return usePersianDigits
                     ? "'Vazirmatn FD', 'Vazirmatn', Tahoma, 'Segoe UI', sans-serif"
                     : "'Vazirmatn', 'Vazirmatn FD', Tahoma, 'Segoe UI', sans-serif";
             }
 
-            if (chosenFont.Equals("Vazirmatn", StringComparison.OrdinalIgnoreCase))
+            if (chosenFont.Equals("Vazirmatn", StringComparison.OrdinalIgnoreCase) ||
+                chosenFont.Equals("Vazirmatn (استاندارد)", StringComparison.OrdinalIgnoreCase))
             {
                 return usePersianDigits
                     ? "'Vazirmatn FD', 'Vazirmatn', Tahoma, 'Segoe UI', sans-serif"
@@ -116,551 +83,1612 @@ namespace MdViewer.Core
             return "'" + clean + "', 'Vazirmatn', Tahoma, sans-serif";
         }
 
-        private static string BuildEmbeddedFontFaceCss(string fontsDir)
+        public static string BuildDynamicTypographyCss(string fontStackCss, int fontSizePx, bool isRtl)
         {
-            if (string.IsNullOrWhiteSpace(fontsDir) || !Directory.Exists(fontsDir))
-                return string.Empty;
+            int px = Math.Max(11, Math.Min(38, fontSizePx));
+            string invPx = px.ToString(CultureInfo.InvariantCulture) + "px";
+            string dir = isRtl ? "rtl" : "ltr";
+            string align = isRtl ? "right" : "left";
+            string oppAlign = isRtl ? "left" : "right";
 
-            var sb = new StringBuilder();
-            AppendFontFace(sb, fontsDir, "Vazirmatn FD", "Vazirmatn-FD-Regular", 400);
-            AppendFontFace(sb, fontsDir, "Vazirmatn FD", "Vazirmatn-FD-Medium", 500);
-            AppendFontFace(sb, fontsDir, "Vazirmatn FD", "Vazirmatn-FD-SemiBold", 600);
-            AppendFontFace(sb, fontsDir, "Vazirmatn FD", "Vazirmatn-FD-Bold", 700);
-            AppendFontFace(sb, fontsDir, "Vazirmatn", "Vazirmatn-Regular", 400);
-            AppendFontFace(sb, fontsDir, "Vazirmatn", "Vazirmatn-Bold", 700);
+            var sb = new StringBuilder(2400);
+
+            sb.Append("html, body { direction: ").Append(dir)
+              .Append(" !important; font-family: ").Append(fontStackCss)
+              .Append(" !important; font-size: ").Append(invPx).AppendLine(" !important; }");
+
+            sb.Append("body, main, section.doc, aside.sidebar, header.top, footer, button, input, select, textarea, ")
+              .Append("section.doc p, section.doc li, section.doc blockquote, section.doc td, section.doc th, ")
+              .Append("section.doc dd, section.doc dt, .md-alert, .md-fm-chip, ol.toc a { ")
+              .Append("font-family: ").Append(fontStackCss).AppendLine(" !important; }");
+
+            sb.Append("section.doc { font-size: ").Append(invPx).AppendLine(" !important; line-height: 1.95 !important; }");
+            sb.Append("section.doc p, section.doc li, section.doc blockquote, .md-alert-body { font-size: 1em !important; }");
+            sb.Append("h1.doc-title { font-size: 1.38em !important; line-height: 1.45 !important; }");
+            sb.Append("section.doc h1 { font-size: 1.35em !important; line-height: 1.45 !important; }");
+            sb.Append("section.doc h2 { font-size: 1.18em !important; line-height: 1.5 !important; }");
+            sb.Append("section.doc h3 { font-size: 1.05em !important; line-height: 1.55 !important; }");
+            sb.Append("section.doc h4, section.doc h5, section.doc h6 { font-size: 0.98em !important; }");
+            sb.Append("section.doc table { font-size: 0.92em !important; }");
+            sb.Append("section.doc pre { font-size: 0.86em !important; font-family: Consolas, 'Cascadia Mono', 'Courier New', monospace !important; direction: ltr !important; text-align: left !important; }");
+            sb.Append("section.doc pre code, section.doc code.md-inline-code, section.doc code { font-family: Consolas, 'Cascadia Mono', 'Courier New', monospace, ").Append(fontStackCss).AppendLine(" !important; }");
+
+            // Direction-aware alignment for tables, lists, blockquotes, alerts, and sidebar border
+            sb.Append("th, td { text-align: ").Append(align).AppendLine("; }");
+            sb.Append("th.align-start, td.align-start { text-align: ").Append(align).AppendLine(" !important; }");
+            sb.Append("th.align-end, td.align-end { text-align: ").Append(oppAlign).AppendLine(" !important; }");
+
+            if (isRtl)
+            {
+                sb.AppendLine("ul, ol { padding-right: 24px; padding-left: 0; }");
+                sb.AppendLine("blockquote { border-right: 4px solid #2563eb; border-left: none; border-radius: 10px 0 0 10px; }");
+                sb.AppendLine("aside.sidebar { border-left: 1px solid #e3e8f0; border-right: none; }");
+                sb.AppendLine("[data-theme=\"dark\"] aside.sidebar { border-left-color: #243247; }");
+            }
+            else
+            {
+                sb.AppendLine("section.doc p, section.doc li, section.doc blockquote { text-align: left; }");
+                sb.AppendLine("ul, ol { padding-left: 24px; padding-right: 0; }");
+                sb.AppendLine("blockquote { border-left: 4px solid #2563eb; border-right: none; border-radius: 0 10px 10px 0; }");
+                sb.AppendLine("aside.sidebar { border-right: 1px solid #e3e8f0; border-left: none; }");
+                sb.AppendLine("[data-theme=\"dark\"] aside.sidebar { border-right-color: #243247; }");
+            }
+
             return sb.ToString();
         }
 
-        private static void AppendFontFace(StringBuilder sb, string fontsDir, string familyName, string baseFile, int weight)
+        public static string BuildFullDocument(MarkdownRenderResult parsed, ViewerRenderOptions options)
         {
-            string woff2Path = Path.Combine(fontsDir, baseFile + ".woff2");
-            string ttfPath = Path.Combine(fontsDir, baseFile + ".ttf");
+            if (options == null)
+                options = new ViewerRenderOptions();
 
-            if (!File.Exists(woff2Path) && !File.Exists(ttfPath))
-                return;
+            string templatePath = OfflineBundleExporter.ResolveDefaultTemplatePath();
+            string templateHtml = null;
+            if (!string.IsNullOrEmpty(templatePath) && File.Exists(templatePath))
+            {
+                try
+                {
+                    templateHtml = File.ReadAllText(templatePath, Encoding.UTF8);
+                }
+                catch
+                {
+                    templateHtml = null;
+                }
+            }
 
-            sb.AppendLine("@font-face {");
-            sb.Append("  font-family: '").Append(familyName).AppendLine("';");
-            sb.Append("  src: ");
-            bool hasFirst = false;
-            if (File.Exists(woff2Path))
+            if (string.IsNullOrWhiteSpace(templateHtml))
             {
-                sb.Append("url('").Append(new Uri(woff2Path).AbsoluteUri).Append("') format('woff2')");
-                hasFirst = true;
+                templateHtml = GetFallbackMinimalTemplate();
             }
-            if (File.Exists(ttfPath))
+
+            string docTitle = (parsed != null && !string.IsNullOrWhiteSpace(parsed.DocumentTitle))
+                ? parsed.DocumentTitle.Trim()
+                : (!string.IsNullOrWhiteSpace(options.CurrentFilePath)
+                    ? Path.GetFileNameWithoutExtension(options.CurrentFilePath)
+                    : "نمایشگر مارک‌داون");
+
+            if (options.UsePersianDigits)
             {
-                if (hasFirst) sb.Append(", ");
-                sb.Append("url('").Append(new Uri(ttfPath).AbsoluteUri).Append("') format('truetype')");
+                docTitle = PersianDigitsHelper.ToPersianDigitsPlain(docTitle);
             }
-            sb.AppendLine(";");
-            sb.Append("  font-weight: ").Append(weight).AppendLine(";");
-            sb.AppendLine("  font-style: normal;");
-            sb.AppendLine("}");
+
+            string bodyHtml = (parsed != null && parsed.Html != null) ? parsed.Html : string.Empty;
+            bodyHtml = StripRedundantLeadingH1(bodyHtml, parsed != null ? parsed.Headings : null);
+            bodyHtml = AdaptBodyHtmlForLiveTemplate(bodyHtml, options.BaseDirectory);
+
+            if (options.UsePersianDigits)
+            {
+                bodyHtml = PersianDigitsHelper.ConvertHtmlTextDigitsToPersian(bodyHtml);
+            }
+
+            string tocHtml = BuildLiveTemplateTocHtml(
+                parsed != null ? parsed.Headings : null,
+                docTitle,
+                options.UsePersianDigits,
+                options.CurrentFilePath);
+            string badgeText = options.UsePersianDigits ? "۰۱" : "01";
+
+            var sectionSb = new StringBuilder(bodyHtml.Length + 512);
+            sectionSb.Append("<section class=\"doc\" id=\"doc-01\" data-title=\"")
+                     .Append(HttpUtility.HtmlEncode(docTitle))
+                     .AppendLine("\">");
+            sectionSb.Append("<div class=\"doc-head\"><span class=\"badge\">")
+                     .Append(badgeText)
+                     .Append("</span><h1 class=\"doc-title\">")
+                     .Append(HttpUtility.HtmlEncode(docTitle))
+                     .AppendLine("</h1></div>");
+            sectionSb.AppendLine(bodyHtml);
+            sectionSb.AppendLine("</section>");
+
+            string docNsSource = !string.IsNullOrWhiteSpace(options.CurrentFilePath)
+                ? Path.GetFullPath(options.CurrentFilePath).ToLowerInvariant()
+                : docTitle;
+            string docNs = ComputeShortHash(docNsSource);
+
+            // 1. Replace template placeholders
+            string html = templateHtml
+                .Replace("@@TITLE@@", HttpUtility.HtmlEncode(docTitle))
+                .Replace("@@TOC1@@", tocHtml)
+                .Replace("@@TOC2@@", tocHtml)
+                .Replace("@@SECTIONS@@", sectionSb.ToString())
+                .Replace("@@DOC_NS@@", docNs);
+
+            // 2. Customize subtitle for live viewer mode (while keeping template.html's exact header!)
+            html = html.Replace(
+                "نسخه آفلاین تک‌فایلی • دابل‌کلیک روی هر بند = ویرایش و ذخیره خودکار",
+                "نمایش زنده با قالب یکپارچه • دابل‌کلیک روی هر بند = ویرایش و یادداشت‌گذاری");
+
+            // 3. Configure <html lang=... dir=... data-theme=...>
+            string dir = options.IsRtl ? "rtl" : "ltr";
+            string lang = options.IsRtl ? "fa" : "en";
+            string theme = options.IsDarkTheme ? "dark" : "light";
+            html = Regex.Replace(
+                html,
+                @"<html\b[^>]*>",
+                "<html lang=\"" + lang + "\" dir=\"" + dir + "\" data-theme=\"" + theme + "\">",
+                RegexOptions.IgnoreCase);
+
+            // 4. Inject X-UA-Compatible + optional <base> + IE11/Trident polyfills right after <head>
+            string baseTag = string.Empty;
+            if (!string.IsNullOrWhiteSpace(options.BaseDirectory) && Directory.Exists(options.BaseDirectory))
+            {
+                string folder = options.BaseDirectory;
+                if (!folder.EndsWith(Path.DirectorySeparatorChar.ToString()))
+                    folder += Path.DirectorySeparatorChar;
+                baseTag = "<base href=\"" + HttpUtility.HtmlEncode(new Uri(folder).AbsoluteUri) + "\" />\n";
+            }
+
+            string headInjection =
+                "<head>\n<meta http-equiv=\"X-UA-Compatible\" content=\"IE=edge\" />\n" +
+                baseTag +
+                "<script>\n" + GetIe11DomPolyfillsScript() + "\n</script>";
+
+            int headIdx = html.IndexOf("<head>", StringComparison.OrdinalIgnoreCase);
+            if (headIdx >= 0)
+            {
+                html = html.Substring(0, headIdx) + headInjection + html.Substring(headIdx + 6);
+            }
+
+            // 5. Strip woff2-only @font-face rules in template.html (IE11 ignores woff2 and wastes parsing)
+            //    and replace with Base64 TrueType (.ttf) @font-face for both 'Vazirmatn FD' and 'Vazirmatn',
+            //    PLUS IE11 concrete theme/layout CSS (resolving CSS variables) and dynamic font/size stylesheet!
+            html = Regex.Replace(html, @"@font-face\s*\{[^}]*format\('woff2'\)[^}]*\}", string.Empty);
+
+            string embeddedTtfCss = GetOrBuildEmbeddedTtfFontFaceCss(options.FontsDirectory);
+            string fontStackCss = BuildFontStackCss(options.FontFamily, options.UsePersianDigits);
+            string dynamicTypoCss = BuildDynamicTypographyCss(fontStackCss, options.FontSizePx, options.IsRtl);
+            string ie11ConcreteCss = GetIe11ConcreteTemplateAndExtensionsCss();
+
+            int styleCloseIdx = html.IndexOf("</style>", StringComparison.OrdinalIgnoreCase);
+            if (styleCloseIdx >= 0)
+            {
+                string extraStyles =
+                    "\n/* Embedded TrueType Vazirmatn FD & Vazirmatn for IE11/WPF WebBrowser */\n" +
+                    embeddedTtfCss + "\n" +
+                    ie11ConcreteCss + "\n" +
+                    "</style>\n" +
+                    "<style id=\"mdv-dynamic-style\">\n" +
+                    dynamicTypoCss + "\n" +
+                    "</style>";
+
+                html = html.Substring(0, styleCloseIdx) + extraStyles + html.Substring(styleCloseIdx + 8);
+            }
+
+            // 5. Replace<script> tag replacement: we replace template.html's script with a dedicated
+            //    100% ES5 + IE11-safe live-viewer runtime implementing EVERY template.html feature
+            //    (search, drawer, TOC scrollspy, progress, inline edit, 5-color highlights, bold/underline,
+            //    undo Ctrl+Z, comments, bookmarks, read-to, copy-link) PLUS WPF host bridge!
+            int lastScriptOpen = html.LastIndexOf("<script>", StringComparison.OrdinalIgnoreCase);
+            int lastScriptClose = html.LastIndexOf("</script>", StringComparison.OrdinalIgnoreCase);
+            if (lastScriptOpen >= 0 && lastScriptClose > lastScriptOpen)
+            {
+                // theme is a plain "dark"/"light" token — safe to embed directly with quotes
+                string themeJs = (theme == "dark") ? "\"dark\"" : "\"light\"";
+                string initialThemeSyncJs = "try{localStorage.setItem('theme'," + themeJs + ");}catch(e){}\n";
+                string es5RuntimeJs = GetEs5TemplateAndBridgeRuntimeScript(docNs);
+
+                html = html.Substring(0, lastScriptOpen)
+                     + "<script>\n"
+                     + initialThemeSyncJs
+                     + es5RuntimeJs
+                     + "\n</script>"
+                     + html.Substring(lastScriptClose + 9);
+            }
+
+            return html;
         }
 
-        private static string GetStylesheet()
+        private static string BuildLiveTemplateTocHtml(List<HeadingItem> headings, string docTitle, bool usePersianDigits, string currentFilePath)
+        {
+            var sb = new StringBuilder();
+            string firstBadge = usePersianDigits ? "۰۱" : "01";
+
+            // Always include top document entry pointing to #doc-01
+            sb.Append("<li><a href=\"#doc-01\" data-sec=\"doc-01\" class=\"active\"><span class=\"toc-num\">")
+              .Append(firstBadge)
+              .Append("</span><span>")
+              .Append(HttpUtility.HtmlEncode(docTitle))
+              .AppendLine("</span></a></li>");
+
+            if (headings != null && headings.Count > 0)
+            {
+                int secCounter = 0;
+                for (int i = 0; i < headings.Count; i++)
+                {
+                    HeadingItem h = headings[i];
+                    // Skip the redundant leading H1 since #doc-01 already represents it
+                    if (i == 0 && h.Level == 1)
+                        continue;
+
+                    if (h.Level > 3)
+                        continue;
+
+                    secCounter++;
+                    string numStr = secCounter.ToString(CultureInfo.InvariantCulture);
+                    if (usePersianDigits)
+                        numStr = PersianDigitsHelper.ToPersianDigitsPlain(numStr);
+
+                    string hText = usePersianDigits
+                        ? PersianDigitsHelper.ToPersianDigitsPlain(h.Text)
+                        : h.Text;
+
+                    string indentStyle = h.Level == 3 ? " style=\"padding-right:22px;font-size:.81rem;\"" : string.Empty;
+                    string badgeLabel = h.Level == 3 ? "•" : numStr;
+
+                    sb.Append("<li><a href=\"#")
+                      .Append(HttpUtility.HtmlEncode(h.Id))
+                      .Append("\" data-sec=\"doc-01\"")
+                      .Append(indentStyle)
+                      .Append("><span class=\"toc-num\">")
+                      .Append(HttpUtility.HtmlEncode(badgeLabel))
+                      .Append("</span><span>")
+                      .Append(HttpUtility.HtmlEncode(hText))
+                      .AppendLine("</span></a></li>");
+                }
+            }
+
+            // List sibling Markdown files next to the current document as a navigation group,
+            // matching how folders become linked mini-sites in the offline bundle exporter.
+            try
+            {
+                if (!string.IsNullOrWhiteSpace(currentFilePath) && File.Exists(currentFilePath))
+                {
+                    string dir = Path.GetDirectoryName(currentFilePath);
+                    string currentFull = Path.GetFullPath(currentFilePath);
+                    string[] mdFiles = Directory.GetFiles(dir, "*.md");
+                    if (mdFiles.Length > 1)
+                    {
+                        var sorted = new List<string>(mdFiles);
+                        sorted.Sort(delegate (string a, string b)
+                        {
+                            return String.Compare(Path.GetFileName(a), Path.GetFileName(b), StringComparison.CurrentCultureIgnoreCase);
+                        });
+
+                        sb.AppendLine("<li class=\"toc-group\"><span class=\"toc-group-label\">📁 " +
+                                      HttpUtility.HtmlEncode(usePersianDigits ? "فایل‌های همین پوشه" : "Files in this folder") +
+                                      "</span></li>");
+
+                        for (int i = 0; i < sorted.Count; i++)
+                        {
+                            string candidate = sorted[i];
+                            bool isCurrent = string.Equals(Path.GetFullPath(candidate), currentFull, StringComparison.OrdinalIgnoreCase);
+                            string fileName = Path.GetFileName(candidate);
+                            string display = Path.GetFileNameWithoutExtension(candidate);
+                            if (usePersianDigits)
+                                display = PersianDigitsHelper.ToPersianDigitsPlain(display);
+
+                            if (isCurrent)
+                            {
+                                sb.Append("<li><a href=\"#doc-01\" data-sec=\"doc-01\" aria-current=\"page\" class=\"active\"><span class=\"toc-num\">●</span><span>")
+                                  .Append(HttpUtility.HtmlEncode(display))
+                                  .AppendLine("</span></a></li>");
+                            }
+                            else
+                            {
+                                sb.Append("<li><a href=\"")
+                                  .Append(HttpUtility.HtmlEncode(Uri.EscapeDataString(fileName)))
+                                  .Append("\"><span class=\"toc-num\">↗</span><span>")
+                                  .Append(HttpUtility.HtmlEncode(display))
+                                  .AppendLine("</span></a></li>");
+                            }
+                        }
+                    }
+                }
+            }
+            catch
+            {
+                // Folder listing is a convenience — never fail rendering because of it
+            }
+
+            return sb.ToString();
+        }
+
+        private static string StripRedundantLeadingH1(string html, List<HeadingItem> headings)
+        {
+            if (string.IsNullOrEmpty(html) || headings == null || headings.Count == 0 || headings[0].Level != 1)
+                return html;
+
+            return Regex.Replace(
+                html,
+                @"^\s*(?:<div class=""md-frontmatter"">[\s\S]*?</div>\s*)?<h1\b[^>]*>[\s\S]*?</h1>\s*",
+                m =>
+                {
+                    int fmEnd = m.Value.IndexOf("</div>", StringComparison.OrdinalIgnoreCase);
+                    if (fmEnd >= 0 && m.Value.TrimStart().StartsWith("<div class=\"md-frontmatter\"", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return m.Value.Substring(0, fmEnd + 6) + "\n";
+                    }
+                    return string.Empty;
+                });
+        }
+
+        private static string AdaptBodyHtmlForLiveTemplate(string html, string baseDir)
+        {
+            if (string.IsNullOrEmpty(html))
+                return string.Empty;
+
+            // 1. Use template.html's .table-wrap class
+            string result = html.Replace("class=\"md-table-wrapper\"", "class=\"table-wrap\"");
+
+            // 2. Clean heading anchor tags and mark h2/h3 as class="anchorable" (preserving original slug IDs!)
+            result = HeadingTagRegex.Replace(result, m =>
+            {
+                string level = m.Groups[1].Value;
+                string id = m.Groups[2].Value;
+                string innerHtml = m.Groups[3].Value;
+                string cls = (level == "2" || level == "3") ? " class=\"anchorable\"" : string.Empty;
+                return "<h" + level + cls + " id=\"" + id + "\">" + innerHtml + "</h" + level + ">";
+            });
+
+            // 3. Inline local relative images as data URIs when small/available so images render even from temp cache
+            if (!string.IsNullOrWhiteSpace(baseDir) && Directory.Exists(baseDir))
+            {
+                result = HtmlImgSrcRegex.Replace(result, m =>
+                {
+                    string srcVal = HttpUtility.HtmlDecode(m.Groups[2].Value);
+                    string dataUri = TryConvertLocalImageToDataUri(baseDir, srcVal);
+                    if (!string.IsNullOrEmpty(dataUri))
+                    {
+                        return m.Groups[1].Value + dataUri + m.Groups[3].Value;
+                    }
+                    return m.Value;
+                });
+            }
+
+            // 4. Add sequential data-eid attributes so template.html's double-click edit, highlighter, comments & bookmarks work
+            int eidCounter = 0;
+            result = EditableBlockTagRegex.Replace(result, m =>
+            {
+                string tag = m.Groups[1].Value;
+                string attrs = m.Groups[2].Value;
+                if (attrs.IndexOf("data-eid=", StringComparison.OrdinalIgnoreCase) >= 0)
+                    return m.Value;
+                eidCounter++;
+                return "<" + tag + attrs + " data-eid=\"doc-01-e" + eidCounter.ToString(CultureInfo.InvariantCulture) + "\">";
+            });
+
+            return result;
+        }
+
+        private static string TryConvertLocalImageToDataUri(string baseDir, string src)
+        {
+            if (string.IsNullOrWhiteSpace(src) ||
+                src.StartsWith("data:", StringComparison.OrdinalIgnoreCase) ||
+                src.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                src.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            {
+                return null;
+            }
+
+            try
+            {
+                string localPath;
+                if (src.StartsWith("file://", StringComparison.OrdinalIgnoreCase))
+                {
+                    localPath = new Uri(src).LocalPath;
+                }
+                else
+                {
+                    string unescaped = Uri.UnescapeDataString(src.Split('?')[0].Split('#')[0])
+                        .Replace('/', Path.DirectorySeparatorChar);
+                    localPath = Path.IsPathRooted(unescaped)
+                        ? Path.GetFullPath(unescaped)
+                        : Path.GetFullPath(Path.Combine(baseDir, unescaped));
+                }
+
+                if (!File.Exists(localPath))
+                    return null;
+
+                string ext = Path.GetExtension(localPath).ToLowerInvariant();
+                string mime;
+                switch (ext)
+                {
+                    case ".png": mime = "image/png"; break;
+                    case ".jpg":
+                    case ".jpeg": mime = "image/jpeg"; break;
+                    case ".gif": mime = "image/gif"; break;
+                    case ".svg": mime = "image/svg+xml"; break;
+                    case ".bmp": mime = "image/bmp"; break;
+                    case ".ico": mime = "image/x-icon"; break;
+                    default: return null;
+                }
+
+                byte[] bytes = File.ReadAllBytes(localPath);
+                return "data:" + mime + ";base64," + Convert.ToBase64String(bytes);
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static string GetOrBuildEmbeddedTtfFontFaceCss(string fontsDir)
+        {
+            lock (FontCacheLock)
+            {
+                string cacheKey = fontsDir ?? string.Empty;
+                if (_cachedFontFaceCss != null &&
+                    string.Equals(_cachedFontsDir, cacheKey, StringComparison.OrdinalIgnoreCase))
+                {
+                    return _cachedFontFaceCss;
+                }
+
+                var sb = new StringBuilder(650000);
+                AppendBase64TtfFontFace(sb, fontsDir, "Vazirmatn FD", "Vazirmatn-FD-Regular.ttf", 400);
+                AppendBase64TtfFontFace(sb, fontsDir, "Vazirmatn FD", "Vazirmatn-FD-Medium.ttf", 500);
+                AppendBase64TtfFontFace(sb, fontsDir, "Vazirmatn FD", "Vazirmatn-FD-SemiBold.ttf", 600);
+                AppendBase64TtfFontFace(sb, fontsDir, "Vazirmatn FD", "Vazirmatn-FD-Bold.ttf", 700);
+                AppendBase64TtfFontFace(sb, fontsDir, "Vazirmatn", "Vazirmatn-Regular.ttf", 400);
+                AppendBase64TtfFontFace(sb, fontsDir, "Vazirmatn", "Vazirmatn-Bold.ttf", 700);
+
+                _cachedFontsDir = cacheKey;
+                _cachedFontFaceCss = sb.ToString();
+                return _cachedFontFaceCss;
+            }
+        }
+
+        private static void AppendBase64TtfFontFace(StringBuilder sb, string fontsDir, string familyName, string fileName, int weight)
+        {
+            byte[] bytes = null;
+
+            if (!string.IsNullOrWhiteSpace(fontsDir))
+            {
+                string fullPath = Path.Combine(fontsDir, fileName);
+                if (File.Exists(fullPath))
+                {
+                    try
+                    {
+                        bytes = File.ReadAllBytes(fullPath);
+                    }
+                    catch
+                    {
+                        bytes = null;
+                    }
+                }
+            }
+
+            if (bytes == null || bytes.Length == 0)
+            {
+                bytes = TryReadWpfResourceFontBytes(fileName);
+            }
+
+            if (bytes == null || bytes.Length == 0)
+                return;
+
+            try
+            {
+                string b64 = Convert.ToBase64String(bytes);
+                sb.Append("@font-face{font-family:'")
+                  .Append(familyName)
+                  .Append("';font-style:normal;font-weight:")
+                  .Append(weight.ToString(CultureInfo.InvariantCulture))
+                  .Append(";src:url(data:application/x-font-ttf;base64,")
+                  .Append(b64)
+                  .AppendLine(") format('truetype');}");
+            }
+            catch
+            {
+                // Ignore unreadable font file
+            }
+        }
+
+        private static byte[] TryReadWpfResourceFontBytes(string fileName)
+        {
+            try
+            {
+                Uri packUri = new Uri("pack://application:,,,/MdViewer;component/Assets/Fonts/" + fileName, UriKind.Absolute);
+                var streamInfo = System.Windows.Application.GetResourceStream(packUri);
+                if (streamInfo != null && streamInfo.Stream != null)
+                {
+                    using (var ms = new MemoryStream())
+                    {
+                        streamInfo.Stream.CopyTo(ms);
+                        return ms.ToArray();
+                    }
+                }
+            }
+            catch
+            {
+                // Pack URI helper may not be initialized in pure non-WPF contexts
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// Provides concrete hex/px fallbacks for every CSS Custom Property in template.html
+        /// (because WPF's IE11/Trident WebBrowser ignores CSS var(--...)) plus styling for
+        /// MarkdownParser extensions (GitHub alerts, code copy header, task lists, frontmatter, syntax colors).
+        /// </summary>
+        private static string GetIe11ConcreteTemplateAndExtensionsCss()
         {
             return @"
+/* === IE11 / WPF WebBrowser Concrete Fallbacks for template.html Light & Dark Themes === */
 html, body {
-  margin: 0;
-  padding: 0;
-  background-color: #f8fafc;
-  color: #0f172a;
-  font-family: var(--md-font-family);
-  font-size: var(--md-font-size);
-  line-height: 1.9;
-  -webkit-font-smoothing: antialiased;
-  text-rendering: optimizeLegibility;
+  overflow-x: hidden;
+  -ms-overflow-style: scrollbar;
 }
-
-html[data-theme='dark'], html[data-theme='dark'] body {
-  background-color: #0b1120;
-  color: #e2e8f0;
+body {
+  padding-top: 58px;
+  background: #eef1f7;
+  color: #1c2430;
 }
-
-.md-page {
-  max-width: 940px;
-  margin: 28px auto 64px auto;
-  padding: 40px 48px;
+[data-theme=""dark""] body,
+html[data-theme=""dark""] {
+  background: #0d1420;
+  color: #e6ebf2;
+}
+header.top {
+  height: 58px;
+  background: #0f3d68;
+  background: linear-gradient(120deg, #0f3d68, #155a9c);
+  color: #ffffff;
+}
+[data-theme=""dark""] header.top {
+  background: #102a47;
+  background: linear-gradient(120deg, #102a47, #1b4978);
+}
+.wrap {
+  display: flex;
+  max-width: 1240px;
+  margin: 0 auto;
+  align-items: flex-start;
+}
+aside.sidebar {
+  width: 280px;
+  flex: 0 0 280px;
   background: #ffffff;
-  border: 1px solid #e2e8f0;
+  border-left: 1px solid #e3e8f0;
+  min-height: calc(100vh - 58px);
+}
+@media (max-width: 960px) {
+  aside.sidebar { display: none; }
+  main { padding: 14px 12px 70px; }
+  section.doc { padding: 18px 16px; }
+}
+[data-theme=""dark""] aside.sidebar {
+  background: #151f2e;
+  border-color: #243247;
+}
+aside.sidebar h2,
+#noResult,
+footer,
+details.hl-list summary,
+#hlbar .lbl,
+#selbar .lbl,
+#hlListMain .meta,
+.toc-group-label {
+  color: #5c6675;
+}
+[data-theme=""dark""] aside.sidebar h2,
+[data-theme=""dark""] #noResult,
+[data-theme=""dark""] footer,
+[data-theme=""dark""] details.hl-list summary,
+[data-theme=""dark""] #hlbar .lbl,
+[data-theme=""dark""] #selbar .lbl,
+[data-theme=""dark""] #hlListMain .meta,
+[data-theme=""dark""] .toc-group-label {
+  color: #93a0b4;
+}
+.search {
+  background: #eef1f7;
+  color: #1c2430;
+  border: 1px solid #e3e8f0;
+}
+[data-theme=""dark""] .search {
+  background: #0d1420;
+  color: #e6ebf2;
+  border-color: #243247;
+}
+ol.toc a {
+  color: #1c2430;
+}
+[data-theme=""dark""] ol.toc a {
+  color: #e6ebf2;
+}
+ol.toc a:hover {
+  background: #e3ecfd;
+}
+[data-theme=""dark""] ol.toc a:hover {
+  background: #1d2c47;
+}
+ol.toc a.active {
+  background: #2563eb;
+  color: #ffffff;
+}
+[data-theme=""dark""] ol.toc a.active {
+  background: #3b82f6;
+  color: #ffffff;
+}
+.toc-num {
+  background: #e3ecfd;
+  color: #0f3d68;
+}
+[data-theme=""dark""] .toc-num {
+  background: #1d2c47;
+  color: #7fb2e8;
+}
+main {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 24px 20px 80px;
+}
+section.doc {
+  background: #ffffff;
+  border: 1px solid #e3e8f0;
   border-radius: 16px;
-  box-shadow: 0 8px 30px rgba(15, 23, 42, 0.05);
+  box-shadow: 0 6px 24px rgba(15, 61, 104, 0.08);
+  padding: 28px 30px;
+  margin: 0 0 26px;
 }
-
-html[data-theme='dark'] .md-page {
-  background: #111827;
-  border-color: #1f2937;
-  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.42);
+[data-theme=""dark""] section.doc {
+  background: #151f2e;
+  border-color: #243247;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45);
 }
-
-@media (max-width: 768px) {
-  .md-page {
-    margin: 10px;
-    padding: 22px 20px;
-    border-radius: 12px;
-  }
+.doc-head {
+  border-bottom: 3px solid #2563eb;
 }
-
-.markdown-body {
-  word-wrap: break-word;
-  overflow-wrap: break-word;
+[data-theme=""dark""] .doc-head {
+  border-bottom-color: #6ea8fe;
 }
-
-/* Headings */
-.markdown-body h1,
-.markdown-body h2,
-.markdown-body h3,
-.markdown-body h4,
-.markdown-body h5,
-.markdown-body h6 {
-  margin-top: 1.65em;
-  margin-bottom: 0.65em;
-  font-weight: 700;
-  line-height: 1.45;
-  color: #0f172a;
-  position: relative;
+.badge {
+  background: #2563eb;
+  background: linear-gradient(135deg, #2563eb, #22d3ee);
+  color: #ffffff;
 }
-
-html[data-theme='dark'] .markdown-body h1,
-html[data-theme='dark'] .markdown-body h2,
-html[data-theme='dark'] .markdown-body h3,
-html[data-theme='dark'] .markdown-body h4,
-html[data-theme='dark'] .markdown-body h5,
-html[data-theme='dark'] .markdown-body h6 {
-  color: #f8fafc;
+h1.doc-title,
+section.doc h1,
+section.doc h2,
+strong {
+  color: #0f3d68;
 }
-
-.markdown-body > h1:first-child,
-.markdown-body > h2:first-child {
-  margin-top: 0;
+[data-theme=""dark""] h1.doc-title,
+[data-theme=""dark""] section.doc h1,
+[data-theme=""dark""] section.doc h2 {
+  color: #7fb2e8;
 }
-
-.markdown-body h1 {
-  font-size: 1.95em;
-  padding-bottom: 0.35em;
-  border-bottom: 2px solid #e2e8f0;
+[data-theme=""dark""] strong {
+  color: #93c5fd;
 }
-
-.markdown-body h2 {
-  font-size: 1.52em;
-  padding-bottom: 0.28em;
-  border-bottom: 1px solid #e2e8f0;
+section.doc h3,
+section.doc h4 {
+  color: #334155;
 }
-
-html[data-theme='dark'] .markdown-body h1,
-html[data-theme='dark'] .markdown-body h2 {
-  border-bottom-color: #1f2937;
+[data-theme=""dark""] section.doc h3,
+[data-theme=""dark""] section.doc h4 {
+  color: #cbd5e1;
 }
-
-.markdown-body h3 { font-size: 1.26em; }
-.markdown-body h4 { font-size: 1.08em; }
-.markdown-body h5 { font-size: 0.96em; color: #475569; }
-.markdown-body h6 { font-size: 0.90em; color: #64748b; }
-
-.md-heading-anchor {
-  opacity: 0;
-  margin: 0 8px;
-  font-weight: 400;
-  font-size: 0.8em;
-  color: #0d9488;
-  text-decoration: none;
-  transition: opacity 0.15s ease;
+a {
+  color: #2563eb;
 }
-
-.markdown-body h1:hover .md-heading-anchor,
-.markdown-body h2:hover .md-heading-anchor,
-.markdown-body h3:hover .md-heading-anchor,
-.markdown-body h4:hover .md-heading-anchor {
-  opacity: 0.85;
+[data-theme=""dark""] a {
+  color: #6ea8fe;
 }
-
-/* Paragraphs & Inline */
-.markdown-body p {
-  margin: 0 0 1.1em 0;
-  text-align: justify;
-}
-
-.markdown-body a {
-  color: #0284c7;
-  text-decoration: none;
-  border-bottom: 1px dashed rgba(2, 132, 199, 0.45);
-  transition: color 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
-}
-
-.markdown-body a:hover {
-  color: #0369a1;
-  border-bottom-style: solid;
-  border-bottom-color: #0369a1;
-}
-
-html[data-theme='dark'] .markdown-body a {
-  color: #38bdf8;
-  border-bottom-color: rgba(56, 189, 248, 0.45);
-}
-
-/* Linked Markdown Document Badge Styling */
-.markdown-body a.md-link-doc {
-  color: #0f766e;
-  background: rgba(13, 148, 136, 0.10);
-  padding: 1px 8px;
-  border-radius: 6px;
-  border-bottom: 1px solid rgba(13, 148, 136, 0.35);
-  font-weight: 500;
-}
-
-.markdown-body a.md-link-doc:hover {
-  background: rgba(13, 148, 136, 0.20);
-  color: #115e59;
-}
-
-html[data-theme='dark'] .markdown-body a.md-link-doc {
-  color: #2dd4bf;
-  background: rgba(45, 212, 191, 0.13);
-  border-bottom-color: rgba(45, 212, 191, 0.4);
-}
-
-.markdown-body mark {
-  background-color: #fef08a;
-  color: #1e293b;
-  padding: 1px 5px;
-  border-radius: 4px;
-}
-
-.markdown-body kbd {
-  display: inline-block;
-  padding: 2px 7px;
-  font-family: Consolas, 'Cascadia Mono', monospace;
-  font-size: 0.82em;
-  line-height: 1.3;
-  color: #1e293b;
-  background-color: #f1f5f9;
-  border: 1px solid #cbd5e1;
-  border-bottom-width: 2px;
-  border-radius: 5px;
-  direction: ltr;
-}
-
-html[data-theme='dark'] .markdown-body kbd {
-  background-color: #1e293b;
-  color: #e2e8f0;
-  border-color: #475569;
-}
-
-/* Tables (Beautiful GFM RTL & LTR support) */
-.md-table-wrapper {
-  width: 100%;
-  overflow-x: auto;
-  margin: 1.35em 0;
+.table-wrap {
+  border: 1px solid #e3e8f0;
   border-radius: 12px;
-  border: 1px solid #cbd5e1;
-  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.03);
+  overflow-x: auto;
+  margin: 16px 0;
 }
-
-html[data-theme='dark'] .md-table-wrapper {
-  border-color: #334155;
+[data-theme=""dark""] .table-wrap {
+  border-color: #243247;
 }
-
-.md-table {
+table {
   width: 100%;
   border-collapse: collapse;
-  border-spacing: 0;
-  font-size: 0.95em;
 }
-
-.md-table thead th {
-  background: linear-gradient(180deg, #f1f5f9 0%, #e2e8f0 100%);
-  color: #0f172a;
+th, td {
+  padding: 10px 12px;
+  border-bottom: 1px solid #e3e8f0;
+}
+[data-theme=""dark""] th,
+[data-theme=""dark""] td {
+  border-bottom-color: #243247;
+}
+th {
+  background: #e3ecfd;
+  color: #0f3d68;
   font-weight: 700;
-  padding: 12px 16px;
-  border-bottom: 2px solid #cbd5e1;
-  border-left: 1px solid #e2e8f0;
-  text-align: inherit;
 }
-
-html[data-theme='dark'] .md-table thead th {
-  background: linear-gradient(180deg, #1e293b 0%, #0f172a 100%);
-  color: #f8fafc;
-  border-bottom-color: #334155;
-  border-left-color: #1e293b;
+[data-theme=""dark""] th {
+  background: #1d2c47;
+  color: #7fb2e8;
 }
-
-.md-table tbody td {
-  padding: 11px 16px;
-  border-top: 1px solid #e2e8f0;
-  border-left: 1px solid #f1f5f9;
-  vertical-align: middle;
+tr:nth-child(even) td {
+  background: #f8fafd;
 }
-
-html[data-theme='dark'] .md-table tbody td {
-  border-top-color: #1e2937;
-  border-left-color: #1e293b;
+[data-theme=""dark""] tr:nth-child(even) td {
+  background: #192538;
 }
-
-.md-table th:last-child,
-.md-table td:last-child {
-  border-left: none;
+blockquote {
+  background: #f0f6ff;
+  color: #1c2430;
+  border-right: 4px solid #2563eb;
+  margin: 14px 0;
+  padding: 10px 16px;
 }
-
-.md-table tbody tr:nth-child(even) {
-  background-color: #f8fafc;
+[data-theme=""dark""] blockquote {
+  background: #182642;
+  color: #e6ebf2;
+  border-color: #6ea8fe;
 }
-
-html[data-theme='dark'] .md-table tbody tr:nth-child(even) {
-  background-color: rgba(30, 41, 59, 0.45);
-}
-
-.md-table tbody tr:hover {
-  background-color: #ecfeff;
-}
-
-html[data-theme='dark'] .md-table tbody tr:hover {
-  background-color: rgba(14, 116, 144, 0.22);
-}
-
-html[dir='rtl'] .align-start { text-align: right; }
-html[dir='rtl'] .align-end   { text-align: left; }
-html[dir='ltr'] .align-start { text-align: left; }
-html[dir='ltr'] .align-end   { text-align: right; }
-
-/* Inline Code & Fenced Code Blocks */
-.md-inline-code {
-  font-family: Consolas, 'Cascadia Code', 'Courier New', monospace;
-  font-size: 0.88em;
-  background: #f1f5f9;
+code {
+  background: #f1f4f9;
   color: #be123c;
   padding: 2px 7px;
   border-radius: 6px;
-  border: 1px solid #e2e8f0;
-  unicode-bidi: embed;
 }
-
-html[data-theme='dark'] .md-inline-code {
-  background: #1e293b;
+[data-theme=""dark""] code {
+  background: #1b2635;
   color: #fda4af;
-  border-color: #334155;
+}
+pre {
+  background: #f1f4f9;
+  color: #1e293b;
+  border: 1px solid #e3e8f0;
+  border-radius: 10px;
+}
+[data-theme=""dark""] pre {
+  background: #0f172a;
+  color: #e2e8f0;
+  border-color: #243247;
+}
+pre code {
+  background: transparent !important;
+  color: inherit !important;
+  padding: 0 !important;
+}
+hr {
+  border: none;
+  border-top: 1px solid #e3e8f0;
+}
+[data-theme=""dark""] hr {
+  border-top-color: #243247;
+}
+[data-eid]:hover {
+  background: #eef4ff;
+  outline: 1px dashed #2563eb;
+}
+[data-theme=""dark""] [data-eid]:hover {
+  background: #1a2942;
+  outline: 1px dashed #6ea8fe;
+}
+[data-eid].editing {
+  outline: 2px solid #2563eb;
+  background: #f0f6ff;
+}
+[data-theme=""dark""] [data-eid].editing {
+  outline: 2px solid #6ea8fe;
+  background: #182642;
+}
+[data-eid].selected {
+  box-shadow: inset 3px 0 0 #2563eb;
+}
+#toast {
+  background: #0f3d68;
+  color: #ffffff;
+}
+mark.hl {
+  background: #fef08a;
+  color: #1c2430;
+}
+#hlbar, #selbar, #cmtPanel {
+  background: #ffffff;
+  border: 1px solid #e3e8f0;
+  box-shadow: 0 6px 24px rgba(15, 61, 104, 0.16);
+}
+[data-theme=""dark""] #hlbar,
+[data-theme=""dark""] #selbar,
+[data-theme=""dark""] #cmtPanel {
+  background: #151f2e;
+  border-color: #243247;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.55);
+}
+#selbar button, #hlbar .fmt, #cmtPanel .x {
+  background: #e3ecfd;
+  color: #0f3d68;
+}
+[data-theme=""dark""] #selbar button,
+[data-theme=""dark""] #hlbar .fmt,
+[data-theme=""dark""] #cmtPanel .x {
+  background: #1d2c47;
+  color: #7fb2e8;
+}
+#cmtPanel .add, #toTop {
+  background: #2563eb;
+  color: #ffffff;
+}
+#drawer {
+  top: 0; right: 0; bottom: 0; left: 0;
+}
+#drawer .panel {
+  background: #ffffff;
+  width: 300px;
+}
+[data-theme=""dark""] #drawer .panel {
+  background: #151f2e;
 }
 
+/* === Rich Markdown Elements inside template.html (Code Header, GitHub Alerts, Tasks, Frontmatter, kbd) === */
 .md-code-container {
-  margin: 1.3em 0;
-  border-radius: 12px;
+  margin: 14px 0;
+  border: 1px solid #e3e8f0;
+  border-radius: 10px;
   overflow: hidden;
-  background: #0f172a;
-  border: 1px solid #1e293b;
+  background: #f1f4f9;
   direction: ltr;
   text-align: left;
-  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.12);
 }
-
+[data-theme=""dark""] .md-code-container {
+  border-color: #243247;
+  background: #0f172a;
+}
 .md-code-toolbar {
   display: flex;
-  align-items: center;
   justify-content: space-between;
-  padding: 7px 14px;
-  background: #1e293b;
-  border-bottom: 1px solid #334155;
+  align-items: center;
+  padding: 6px 12px;
+  background: #e3e8f0;
+  border-bottom: 1px solid #cbd5e1;
   font-size: 12px;
+}
+[data-theme=""dark""] .md-code-toolbar {
+  background: #1e293b;
+  border-bottom-color: #243247;
+}
+.md-code-lang {
+  font-weight: 700;
+  color: #475569;
+  font-family: Consolas, monospace;
+}
+[data-theme=""dark""] .md-code-lang {
   color: #94a3b8;
 }
-
-.md-code-lang {
-  font-family: Consolas, monospace;
-  font-weight: 700;
-  letter-spacing: 0.6px;
-  color: #38bdf8;
-}
-
 .md-copy-btn {
-  font-family: var(--md-font-family);
-  font-size: 12px;
-  background: rgba(255, 255, 255, 0.08);
-  color: #e2e8f0;
-  border: 1px solid rgba(255, 255, 255, 0.15);
+  background: #ffffff;
+  color: #0f3d68;
+  border: 1px solid #cbd5e1;
   border-radius: 6px;
-  padding: 3px 10px;
+  padding: 2px 10px;
   cursor: pointer;
+  font-size: 11.5px;
 }
-
-.md-copy-btn:hover {
-  background: rgba(56, 189, 248, 0.22);
-  border-color: #38bdf8;
+[data-theme=""dark""] .md-copy-btn {
+  background: #0f172a;
+  color: #7fb2e8;
+  border-color: #334155;
 }
-
 .md-code-container pre {
-  margin: 0;
-  padding: 16px 18px;
-  overflow-x: auto;
-  font-family: Consolas, 'Cascadia Code', 'Courier New', monospace;
-  font-size: 0.90em;
-  line-height: 1.65;
-  color: #e2e8f0;
+  margin: 0 !important;
+  border: none !important;
+  border-radius: 0 !important;
 }
-
-.hl-kw   { color: #c084fc; font-weight: 600; }
-.hl-str  { color: #86efac; }
-.hl-num  { color: #fbbf24; }
-.hl-cmt  { color: #64748b; font-style: italic; }
-.hl-attr { color: #38bdf8; }
-
-/* Blockquotes & GitHub Alerts */
-.markdown-body blockquote {
-  margin: 1.25em 0;
-  padding: 12px 20px;
-  background: #f8fafc;
-  border-radius: 10px;
-  color: #334155;
-  border-right: 4px solid #0d9488;
-}
-
-html[dir='ltr'] .markdown-body blockquote {
-  border-right: none;
-  border-left: 4px solid #0d9488;
-}
-
-html[data-theme='dark'] .markdown-body blockquote {
-  background: #1e293b;
-  color: #cbd5e1;
-}
-
-.markdown-body blockquote p:last-child {
-  margin-bottom: 0;
-}
+.hl-kw  { color: #0284c7; font-weight: 600; }
+.hl-str { color: #15803d; }
+.hl-cmt { color: #64748b; font-style: italic; }
+.hl-num { color: #b45309; }
+[data-theme=""dark""] .hl-kw  { color: #38bdf8; }
+[data-theme=""dark""] .hl-str { color: #4ade80; }
+[data-theme=""dark""] .hl-cmt { color: #94a3b8; }
+[data-theme=""dark""] .hl-num { color: #fbbf24; }
 
 .md-alert {
-  margin: 1.25em 0;
-  padding: 14px 18px;
+  margin: 14px 0;
+  padding: 12px 16px;
   border-radius: 10px;
-  border-right: 4px solid #0284c7;
-  background: #f0f9ff;
+  border-right: 4px solid #2563eb;
+  background: #f0f6ff;
 }
-
-html[dir='ltr'] .md-alert {
+html[dir=""ltr""] .md-alert {
   border-right: none;
-  border-left: 4px solid #0284c7;
+  border-left: 4px solid #2563eb;
 }
-
-.md-alert-title {
-  font-weight: 700;
-  margin-bottom: 6px;
-}
-
+.md-alert-title { font-weight: 700; margin-bottom: 4px; }
 .md-alert-body p:last-child { margin-bottom: 0; }
+.md-alert-note      { border-color: #0284c7; background: rgba(2, 132, 199, 0.09); }
+.md-alert-tip       { border-color: #059669; background: rgba(5, 150, 105, 0.09); }
+.md-alert-important { border-color: #7c3aed; background: rgba(124, 58, 237, 0.09); }
+.md-alert-warning   { border-color: #d97706; background: rgba(217, 119, 6, 0.11); }
+.md-alert-caution   { border-color: #dc2626; background: rgba(220, 38, 38, 0.10); }
 
-.md-alert-note      { border-color: #0284c7; background: rgba(2, 132, 199, 0.08); }
-.md-alert-tip       { border-color: #059669; background: rgba(5, 150, 105, 0.08); }
-.md-alert-important { border-color: #7c3aed; background: rgba(124, 58, 237, 0.08); }
-.md-alert-warning   { border-color: #d97706; background: rgba(217, 119, 6, 0.10); }
-.md-alert-caution   { border-color: #dc2626; background: rgba(220, 38, 38, 0.09); }
+ul.md-task-list { list-style: none; padding-right: 6px; padding-left: 6px; }
+.md-task-label { display: inline-flex; align-items: baseline; }
+.md-task-label input[type='checkbox'] { margin: 0 6px; }
+.md-task-item.is-checked span { color: #64748b; text-decoration: line-through; }
 
-/* Lists & Task Lists */
-.markdown-body ul,
-.markdown-body ol {
-  margin: 0.6em 0 1.2em 0;
-  padding-right: 1.8em;
-  padding-left: 0;
-}
-
-html[dir='ltr'] .markdown-body ul,
-html[dir='ltr'] .markdown-body ol {
-  padding-right: 0;
-  padding-left: 1.8em;
-}
-
-.markdown-body li {
-  margin: 0.32em 0;
-}
-
-.markdown-body ul.md-task-list {
-  list-style: none;
-  padding-right: 0.4em;
-  padding-left: 0.4em;
-}
-
-.md-task-label {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 8px;
-}
-
-.md-task-item.is-checked span {
-  color: #64748b;
-  text-decoration: line-through;
-}
-
-/* Images & HR */
-.markdown-body img.md-image,
-.markdown-body img {
-  max-width: 100%;
-  height: auto;
-  border-radius: 10px;
-  display: block;
-  margin: 1.2em auto;
-  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.08);
-}
-
-.markdown-body hr {
-  border: 0;
-  height: 2px;
-  background: linear-gradient(90deg, transparent, #cbd5e1, transparent);
-  margin: 2em 0;
-}
-
-html[data-theme='dark'] .markdown-body hr {
-  background: linear-gradient(90deg, transparent, #334155, transparent);
-}
-
-/* Front-matter chips & Footnotes */
 .md-frontmatter {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 22px;
-  padding-bottom: 14px;
+  margin-bottom: 16px;
+  padding-bottom: 12px;
   border-bottom: 1px dashed #cbd5e1;
 }
-
+[data-theme=""dark""] .md-frontmatter { border-bottom-color: #334155; }
 .md-fm-chip {
-  font-size: 0.84em;
-  background: #f1f5f9;
+  font-size: 0.82em;
+  background: #eef1f7;
   color: #334155;
   padding: 3px 10px;
   border-radius: 999px;
+  margin: 3px 4px;
 }
-
-html[data-theme='dark'] .md-fm-chip {
+[data-theme=""dark""] .md-fm-chip {
   background: #1e293b;
   color: #cbd5e1;
 }
-
-.md-footnotes {
-  margin-top: 2.5em;
-  font-size: 0.9em;
-  color: #475569;
+kbd {
+  display: inline-block;
+  padding: 1px 6px;
+  font-size: 0.82em;
+  font-family: Consolas, monospace;
+  background: #f8fafc;
+  color: #1e293b;
+  border: 1px solid #cbd5e1;
+  border-bottom-width: 2px;
+  border-radius: 5px;
 }
-
-html[data-theme='dark'] .md-footnotes {
-  color: #94a3b8;
+[data-theme=""dark""] kbd {
+  background: #1e293b;
+  color: #e2e8f0;
+  border-color: #475569;
 }
-
-@media print {
-  body, .md-page {
-    background: #ffffff !important;
-    color: #000000 !important;
-    box-shadow: none !important;
-    border: none !important;
-    margin: 0 !important;
-    padding: 0 !important;
-    max-width: none !important;
-  }
-  .md-copy-btn { display: none !important; }
-}
+del { color: #64748b; }
 ";
         }
 
-        private static string GetClientScript()
+        /// <summary>
+        /// Full 100% ES5 + IE11-safe runtime implementing all interactive features of template.html
+        /// (theme toggle synced with WPF host, drawer, TOC + content live search, reading progress bar,
+        /// TOC scrollspy, back-to-top, paragraph click selection bar, double-click inline editing with
+        /// localStorage auto-save, 5-color highlighter + bold/underline + delete + hlList1/hlList2 jump,
+        /// undo Ctrl+Z, comments, bookmarks, read-to marker, heading copy-link) PLUS WPF host bridge
+        /// (copyCodeBlock, scrollToAnchor, applyViewerStyle, and .md link click delegation).
+        /// </summary>
+        private static string GetEs5TemplateAndBridgeRuntimeScript(string docNs)
         {
+            string safeNs = (docNs ?? "mdv").Replace("'", "").Replace("\\", "");
             return @"
+var DOC_NS = '" + safeNs + @"';
+var LS = 'md2html:' + DOC_NS + ':';
+var _memStore = {};
+function lsGet(k) {
+  try { if (window.localStorage) return window.localStorage.getItem(k); } catch (e) {}
+  return Object.prototype.hasOwnProperty.call(_memStore, k) ? _memStore[k] : null;
+}
+function lsSet(k, v) {
+  try { if (window.localStorage) { window.localStorage.setItem(k, String(v)); return; } } catch (e) {}
+  _memStore[k] = String(v);
+}
+function lsRemove(k) {
+  try { if (window.localStorage) { window.localStorage.removeItem(k); return; } } catch (e) {}
+  delete _memStore[k];
+}
+function lsClearPrefix(prefix) {
+  try {
+    if (window.localStorage) {
+      var keys = [];
+      for (var i = 0; i < window.localStorage.length; i++) {
+        var k = window.localStorage.key(i);
+        if (k && k.indexOf(prefix) === 0) keys.push(k);
+      }
+      for (var j = 0; j < keys.length; j++) window.localStorage.removeItem(keys[j]);
+    }
+  } catch (e) {}
+  for (var mk in _memStore) {
+    if (Object.prototype.hasOwnProperty.call(_memStore, mk) && mk.indexOf(prefix) === 0) {
+      delete _memStore[mk];
+    }
+  }
+}
+
+var $ = function(s) { return document.querySelector(s); };
+var $$ = function(s) { return Array.prototype.slice.call(document.querySelectorAll(s)); };
+
+function getPageScrollTop() {
+  return window.pageYOffset || document.documentElement.scrollTop || document.body.scrollTop || 0;
+}
+
+// Theme toggle (synced with WPF toolbar)
+var savedTheme = lsGet('theme');
+if (savedTheme) document.documentElement.setAttribute('data-theme', savedTheme);
+var themeBtn = $('#themeBtn');
+if (themeBtn) {
+  themeBtn.onclick = function() {
+    var cur = document.documentElement.getAttribute('data-theme');
+    var next = (cur === 'dark') ? 'light' : 'dark';
+    document.documentElement.setAttribute('data-theme', next);
+    lsSet('theme', next);
+    try {
+      if (window.external && typeof window.external.NotifyThemeChanged === 'function') {
+        window.external.NotifyThemeChanged(next === 'dark');
+      }
+    } catch (e) {}
+  };
+}
+
+// Mobile/responsive drawer
+var drawer = $('#drawer');
+if (drawer) {
+  var menuBtn = $('#menuBtn');
+  var drawerClose = $('#drawerClose');
+  if (menuBtn) menuBtn.onclick = function() { drawer.classList.add('open'); };
+  if (drawerClose) drawerClose.onclick = function() { drawer.classList.remove('open'); };
+  drawer.onclick = function(e) { if ((e.target || e.srcElement) === drawer) drawer.classList.remove('open'); };
+  $$('#drawer a').forEach(function(a) { a.onclick = function() { drawer.classList.remove('open'); }; });
+}
+
+// Live search filter across TOC and document content
+$$('.search').forEach(function(inp) {
+  inp.addEventListener('input', function(e) {
+    var target = e.target || e.srcElement;
+    var q = (target.value || '').replace(/^\s+|\s+$/g, '');
+    var n = 0;
+    $$('ol.toc').forEach(function(toc) {
+      var items = Array.prototype.slice.call(toc.children);
+      items.forEach(function(li) {
+        if (li.classList.contains('toc-group')) { li.style.display = ''; return; }
+        var txt = li.textContent || li.innerText || '';
+        var hit = !q || txt.indexOf(q) !== -1;
+        li.style.display = hit ? '' : 'none';
+        if (hit) n++;
+      });
+      items.forEach(function(li, idx) {
+        if (!li.classList.contains('toc-group')) return;
+        var has = false;
+        for (var j = idx + 1; j < items.length; j++) {
+          if (items[j].classList.contains('toc-group')) break;
+          if (items[j].style.display !== 'none') { has = true; break; }
+        }
+        li.style.display = (!q || has) ? '' : 'none';
+      });
+    });
+    var noRes = $('#noResult');
+    if (noRes) noRes.style.display = (q && !n) ? 'block' : 'none';
+    $$('main section.doc').forEach(function(sec) {
+      var dt = sec.getAttribute('data-title') || '';
+      var st = sec.textContent || sec.innerText || '';
+      sec.style.display = (!q || dt.indexOf(q) !== -1 || st.indexOf(q) !== -1) ? '' : 'none';
+    });
+    $$('.search').forEach(function(o) { if (o !== target) o.value = q; });
+  }, false);
+});
+
+// Reading progress + TOC scrollspy + back to top
+var tocLinks = $$('ol.toc a');
+function onScroll() {
+  var st = getPageScrollTop();
+  var sh = Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0);
+  var ch = document.documentElement.clientHeight || window.innerHeight || 1;
+  var p = st / ((sh - ch) || 1);
+  if (p < 0) p = 0; if (p > 1) p = 1;
+  var prog = $('#progress');
+  if (prog) prog.style.width = (p * 100) + '%';
+  var toTopBtn = $('#toTop');
+  if (toTopBtn) {
+    if (st > 400) toTopBtn.classList.add('show');
+    else toTopBtn.classList.remove('show');
+  }
+  // Highlight active heading in TOC
+  var activeHref = '#doc-01';
+  for (var i = 0; i < tocLinks.length; i++) {
+    var href = tocLinks[i].getAttribute('href');
+    if (href && href.charAt(0) === '#') {
+      var targetEl = document.getElementById(href.substring(1));
+      if (targetEl && targetEl.getBoundingClientRect().top <= 130) {
+        activeHref = href;
+      }
+    }
+  }
+  for (var k = 0; k < tocLinks.length; k++) {
+    if (tocLinks[k].getAttribute('href') === activeHref) tocLinks[k].classList.add('active');
+    else tocLinks[k].classList.remove('active');
+  }
+}
+window.addEventListener('scroll', onScroll, false);
+onScroll();
+
+var toTopEl = $('#toTop');
+if (toTopEl) {
+  toTopEl.onclick = function() { window.scrollTo(0, 0); };
+}
+
+// Toast notifications
+var toast = $('#toast'), toastT = null;
+function showToast(msg) {
+  if (!toast) return;
+  toast.textContent = msg;
+  toast.classList.add('show');
+  if (toastT) clearTimeout(toastT);
+  toastT = setTimeout(function() { toast.classList.remove('show'); }, 1600);
+}
+
+// Paragraph selection bar & double-click inline editing
+var selEl = null;
+var selbar = document.getElementById('selbar');
+function hideSelbar() { if (selbar) selbar.classList.remove('show'); selEl = null; }
+function showSelbar(elm) {
+  if (!selbar || !elm) return;
+  selEl = elm;
+  var r = elm.getBoundingClientRect();
+  var vw = window.innerWidth || document.documentElement.clientWidth || 800;
+  var bh = Math.max(document.body.scrollHeight, document.documentElement.scrollHeight);
+  selbar.style.left = Math.max(8, Math.min(r.left, vw - 340)) + 'px';
+  selbar.style.top = Math.min(r.bottom + getPageScrollTop() + 6, bh - 70) + 'px';
+  selbar.style.position = 'absolute';
+  selbar.classList.add('show');
+}
+function clearSel(except) {
+  $$('[data-eid].selected').forEach(function(o) {
+    if (o !== except) {
+      o.classList.remove('selected');
+      lsSet(LS + 'sel:' + o.getAttribute('data-eid'), '0');
+    }
+  });
+  if (!except) hideSelbar();
+}
+function selectOnly(elm) {
+  clearSel(elm);
+  var eid = elm.getAttribute('data-eid');
+  if (!elm.classList.contains('selected')) {
+    elm.classList.add('selected');
+    lsSet(LS + 'sel:' + eid, '1');
+  }
+  showSelbar(elm);
+}
+
+$$('[data-eid]').forEach(function(el) {
+  var eid = el.getAttribute('data-eid');
+  var key = LS + eid;
+  var saved = lsGet(key);
+  if (saved !== null) { el.innerHTML = saved; el.classList.add('edited'); }
+  if (lsGet(LS + 'sel:' + eid) === '1') { el.classList.add('selected'); }
+  try {
+    var cmts = JSON.parse(lsGet(LS + 'cmts:' + eid) || '[]');
+    if (cmts.length) { el.classList.add('has-cmt'); el.setAttribute('data-cmt-n', String(cmts.length)); }
+  } catch (e) {}
+  if (lsGet(LS + 'bmk:' + eid) === '1') { el.classList.add('has-bmk'); }
+
+  el.addEventListener('click', function(ev) {
+    var tgt = ev.target || ev.srcElement;
+    if (tgt && tgt.closest && tgt.closest('a,button,input')) return;
+    if (el.classList.contains('editing')) return;
+    clearTimeout(el._selT);
+    el._selT = setTimeout(function() {
+      if (el.classList.contains('selected')) {
+        el.classList.remove('selected');
+        lsSet(LS + 'sel:' + eid, '0');
+      } else {
+        selectOnly(el);
+      }
+    }, 260);
+  }, false);
+
+  el.addEventListener('dblclick', function() {
+    clearTimeout(el._selT);
+    selectOnly(el);
+    if (el.classList.contains('editing')) return;
+    el.setAttribute('data-orig', el.innerHTML);
+    el.contentEditable = 'true';
+    el.classList.add('editing');
+    el.focus();
+  }, false);
+
+  el.addEventListener('blur', function() {
+    if (!el.classList.contains('editing')) return;
+    el.contentEditable = 'false';
+    el.classList.remove('editing');
+    lsSet(key, el.innerHTML);
+    el.classList.add('edited');
+    showToast('✓ ذخیره شد');
+  }, false);
+
+  el.addEventListener('keydown', function(e) {
+    var k = e.key || '';
+    if (k === 'Escape' || e.keyCode === 27) {
+      el.innerHTML = el.getAttribute('data-orig') || el.innerHTML;
+      el.blur();
+    }
+    if ((k === 'Enter' || e.keyCode === 13) && !e.shiftKey && /^(P|LI|BLOCKQUOTE)$/.test(el.tagName)) {
+      if (e.preventDefault) e.preventDefault();
+      el.blur();
+    }
+  }, false);
+});
+
+var resetBtn = $('#resetBtn');
+if (resetBtn) {
+  resetBtn.onclick = function() {
+    if (confirm('همه ویرایش‌های ذخیره‌شده بازنشانی شوند؟')) {
+      lsClearPrefix(LS);
+      location.reload();
+    }
+  };
+}
+
+document.addEventListener('click', function(e) {
+  var t = e.target || e.srcElement;
+  if (!t || !t.closest) return;
+  if (!t.closest('[data-eid]') && !t.closest('header,nav,aside,#drawer,#hlbar,#selbar,#cmtPanel,#toTop,#toast,button,a')) {
+    clearSel(null);
+  }
+}, true);
+
+// 5-color Highlights + Bold/Underline + Undo
+var hlbar = $('#hlbar'), hlDel = $('#hlDel');
+function hostOf(node) {
+  var el = (node && node.nodeType === 3) ? node.parentNode : node;
+  return (el && el.closest) ? el.closest('[data-eid]') : null;
+}
+var savedRange = null, hlTarget = null;
+var hlCtr = parseInt(lsGet(LS + 'hlctr') || '0', 10) || 0;
+
+function undoStack() {
+  try { return JSON.parse(lsGet(LS + 'undo') || '[]'); } catch (e) { return []; }
+}
+function pushUndo(eid, prevHTML) {
+  var st = undoStack();
+  st.push({ e: eid, h: prevHTML });
+  while (st.length > 200) st.shift();
+  lsSet(LS + 'undo', JSON.stringify(st));
+}
+function saveHost(el) {
+  var eid = el.getAttribute('data-eid');
+  pushUndo(eid, lsGet(LS + eid));
+  lsSet(LS + eid, el.innerHTML);
+}
+function hideHlbar() { if (hlbar) hlbar.classList.remove('show'); hlTarget = null; }
+function showHlbar(x, y) {
+  if (!hlbar) return;
+  var vw = window.innerWidth || document.documentElement.clientWidth || 800;
+  hlbar.style.left = Math.max(8, Math.min(x, vw - 320)) + 'px';
+  hlbar.style.top = (y + 10) + 'px';
+  hlbar.classList.add('show');
+}
+function applyHighlight(color) {
+  var range = null;
+  var sel = window.getSelection ? window.getSelection() : null;
+  if (savedRange) { try { range = savedRange.cloneRange(); } catch (e) { range = null; } }
+  if (!range && sel && !sel.isCollapsed && sel.rangeCount) {
+    try { range = sel.getRangeAt(0).cloneRange(); } catch (e2) {}
+  }
+  if (!range) return;
+  var host = hostOf(range.commonAncestorContainer);
+  if (!host) { showToast('هایلایت فقط داخل بندها'); return; }
+  hlCtr++; lsSet(LS + 'hlctr', String(hlCtr));
+  var mark = document.createElement('mark');
+  mark.className = 'hl';
+  mark.setAttribute('data-hl', 'hl' + hlCtr);
+  mark.style.backgroundColor = color;
+  try { range.surroundContents(mark); }
+  catch (e3) { var frag = range.extractContents(); mark.appendChild(frag); range.insertNode(mark); }
+  saveHost(host); savedRange = null;
+  try { if (sel) sel.removeAllRanges(); } catch (e4) {}
+  hideHlbar(); refreshHlList();
+  showToast('✓ هایلایت ذخیره شد');
+}
+
+if (hlbar) {
+  hlbar.addEventListener('mousedown', function(e) { if (e.preventDefault) e.preventDefault(); }, false);
+  Array.prototype.slice.call(hlbar.querySelectorAll('.sw')).forEach(function(b) {
+    b.onclick = function() {
+      var c = b.getAttribute('data-c') || '#fef08a';
+      if (hlTarget) {
+        var h = hlTarget.closest('[data-eid]');
+        if (h) {
+          var eid = h.getAttribute('data-eid');
+          pushUndo(eid, lsGet(LS + eid));
+          hlTarget.style.backgroundColor = c;
+          saveHost(h);
+        }
+      } else {
+        applyHighlight(c);
+      }
+      hideHlbar(); refreshHlList(); showToast('✓ ذخیره شد');
+    };
+  });
+}
+
+function toggleFormat(tag) {
+  var range = null;
+  var sel = window.getSelection ? window.getSelection() : null;
+  if (savedRange) { try { range = savedRange.cloneRange(); } catch (e) {} }
+  if (!range && sel && !sel.isCollapsed && sel.rangeCount) {
+    try { range = sel.getRangeAt(0).cloneRange(); } catch (e2) {}
+  }
+  if (!range) return;
+  var host = hostOf(range.commonAncestorContainer);
+  if (!host) { showToast('انتخاب فقط داخل بندها'); return; }
+  var sc = range.startContainer, ec = range.endContainer;
+  var sEl = sc.nodeType === 3 ? sc.parentNode : sc;
+  var eEl = ec.nodeType === 3 ? ec.parentNode : ec;
+  var sWrap = (sEl && sEl.closest) ? sEl.closest(tag) : null;
+  var eWrap = (eEl && eEl.closest) ? eEl.closest(tag) : null;
+  var existing = (sWrap && sWrap === eWrap && host.contains(sWrap) && sWrap !== host) ? sWrap : null;
+  if (existing) {
+    var parent = existing.parentNode;
+    while (existing.firstChild) parent.insertBefore(existing.firstChild, existing);
+    existing.remove();
+  } else {
+    var t = document.createElement(tag);
+    try { range.surroundContents(t); }
+    catch (e3) { var frag = range.extractContents(); t.appendChild(frag); range.insertNode(t); }
+  }
+  saveHost(host); savedRange = null; hideHlbar();
+  try { if (sel) sel.removeAllRanges(); } catch (e4) {}
+  showToast(tag === 'b' ? 'B بولد اعمال شد' : 'U زیرخط اعمال شد');
+}
+
+var btnB = $('#btnB'), btnU = $('#btnU');
+if (btnB) btnB.onclick = function() { toggleFormat('b'); };
+if (btnU) btnU.onclick = function() { toggleFormat('u'); };
+if (hlDel) {
+  hlDel.onclick = function() {
+    if (!hlTarget) return;
+    var host = hlTarget.closest('[data-eid]');
+    if (!host) return;
+    var eid = host.getAttribute('data-eid');
+    pushUndo(eid, lsGet(LS + eid));
+    var t = document.createTextNode(hlTarget.textContent || hlTarget.innerText || '');
+    hlTarget.replaceWith(t);
+    saveHost(host); hideHlbar(); refreshHlList();
+    showToast('🗑 هایلایت حذف شد');
+  };
+}
+
+document.addEventListener('mouseup', function(e) {
+  var tgt = e.target || e.srcElement;
+  if (tgt && tgt.closest && tgt.closest('#hlbar')) return;
+  setTimeout(function() {
+    var sel = window.getSelection ? window.getSelection() : null;
+    if (sel && !sel.isCollapsed && sel.rangeCount) {
+      var host = hostOf(sel.getRangeAt(0).commonAncestorContainer);
+      var txt = sel.toString().replace(/^\s+|\s+$/g, '');
+      if (host && txt) {
+        savedRange = sel.getRangeAt(0).cloneRange();
+        var r = sel.getRangeAt(0).getBoundingClientRect();
+        hlTarget = null;
+        showHlbar(r.left, r.bottom);
+      }
+    }
+  }, 15);
+}, false);
+
+document.addEventListener('click', function(e) {
+  var tgt = e.target || e.srcElement;
+  var m = (tgt && tgt.closest) ? tgt.closest('mark.hl') : null;
+  if (m) {
+    if (e.stopPropagation) e.stopPropagation();
+    hlTarget = m;
+    var r = m.getBoundingClientRect();
+    showHlbar(r.left, r.bottom);
+  } else if (!tgt || !tgt.closest || !tgt.closest('#hlbar')) {
+    hideHlbar();
+  }
+}, false);
+
+function refreshHlList() {
+  var marks = $$('mark.hl');
+  var main = document.getElementById('hlListMain'), empty = document.getElementById('hlEmpty');
+  if (main && empty) {
+    empty.style.display = marks.length ? 'none' : 'block';
+    main.innerHTML = '';
+    marks.forEach(function(m) {
+      var li = document.createElement('li');
+      var dot = document.createElement('span');
+      dot.className = 'dot';
+      dot.style.background = m.style.backgroundColor || '#fef08a';
+      var tx = document.createElement('span');
+      tx.textContent = (m.textContent || m.innerText || '').slice(0, 80);
+      li.appendChild(dot); li.appendChild(tx);
+      li.onclick = function() { m.scrollIntoView(true); window.scrollBy(0, -70); };
+      main.appendChild(li);
+    });
+  }
+  var pairs = [['hlList1', 'hlCount1'], ['hlList2', 'hlCount2']];
+  for (var p = 0; p < pairs.length; p++) {
+    var u = document.getElementById(pairs[p][0]);
+    var c = document.getElementById(pairs[p][1]);
+    if (!u || !c) continue;
+    c.textContent = String(marks.length);
+    u.innerHTML = '';
+    marks.forEach(function(m) {
+      var li = document.createElement('li');
+      var bg = m.style.backgroundColor || '#fef08a';
+      li.innerHTML = '<span class=""dot"" style=""background:' + bg + '""></span><span></span>';
+      li.lastChild.textContent = (m.textContent || m.innerText || '').slice(0, 48);
+      li.onclick = function() { m.scrollIntoView(true); window.scrollBy(0, -70); };
+      u.appendChild(li);
+    });
+  }
+}
+
+function doUndo() {
+  var st = undoStack();
+  if (!st.length) { showToast('چیزی برای واگرد نیست'); return; }
+  var it = st.pop();
+  lsSet(LS + 'undo', JSON.stringify(st));
+  var el = document.querySelector('[data-eid=""' + it.e + '""]');
+  if (el) {
+    if (it.h === null) lsRemove(LS + it.e);
+    else { el.innerHTML = it.h; lsSet(LS + it.e, it.h); }
+    refreshHlList();
+    showToast('↩ واگرد شد');
+  }
+}
+var undoBtn = $('#undoBtn');
+if (undoBtn) undoBtn.onclick = doUndo;
+document.addEventListener('keydown', function(e) {
+  var k = (e.key || '').toLowerCase();
+  if ((e.ctrlKey || e.metaKey) && (k === 'z' || e.keyCode === 90)) {
+    if (e.preventDefault) e.preventDefault();
+    doUndo();
+  }
+}, false);
+refreshHlList();
+
+// Comments, Bookmarks & Read-to marker
+var cmtPanel = document.getElementById('cmtPanel');
+var cmtList = document.getElementById('cmtList');
+var cmtText = document.getElementById('cmtText');
+function cmtsOf(eid) {
+  try { return JSON.parse(lsGet(LS + 'cmts:' + eid) || '[]'); } catch (e) { return []; }
+}
+function saveCmts(eid, arr) { lsSet(LS + 'cmts:' + eid, JSON.stringify(arr)); }
+function refreshCmtBadge(el) {
+  var eid = el.getAttribute('data-eid');
+  var n = cmtsOf(eid).length;
+  if (n > 0) { el.classList.add('has-cmt'); el.setAttribute('data-cmt-n', String(n)); }
+  else { el.classList.remove('has-cmt'); el.removeAttribute('data-cmt-n'); }
+}
+function renderCmtList() {
+  if (!selEl || !cmtList) return;
+  var eid = selEl.getAttribute('data-eid');
+  var arr = cmtsOf(eid);
+  cmtList.innerHTML = '';
+  arr.forEach(function(c, i) {
+    var li = document.createElement('li');
+    var sp = document.createElement('span'); sp.textContent = c.t;
+    var del = document.createElement('button'); del.textContent = '🗑';
+    del.onclick = function() {
+      var a = cmtsOf(eid); a.splice(i, 1); saveCmts(eid, a);
+      renderCmtList(); refreshCmtBadge(selEl);
+    };
+    li.appendChild(sp); li.appendChild(del); cmtList.appendChild(li);
+  });
+}
+function openCmtPanel() {
+  if (!selEl || !cmtPanel) return;
+  var r = selEl.getBoundingClientRect();
+  var vw = window.innerWidth || document.documentElement.clientWidth || 800;
+  cmtPanel.style.left = Math.max(8, Math.min(r.left, vw - 350)) + 'px';
+  cmtPanel.style.top = (r.bottom + getPageScrollTop() + 6) + 'px';
+  cmtPanel.style.position = 'absolute';
+  cmtPanel.classList.add('show');
+  renderCmtList();
+  if (cmtText) { cmtText.value = ''; cmtText.focus(); }
+}
+var sbComment = document.getElementById('sbComment');
+if (sbComment) sbComment.onclick = function() {
+  if (cmtPanel && cmtPanel.classList.contains('show')) cmtPanel.classList.remove('show');
+  else openCmtPanel();
+};
+var cmtClose = document.getElementById('cmtClose');
+if (cmtClose) cmtClose.onclick = function() { if (cmtPanel) cmtPanel.classList.remove('show'); };
+var cmtAdd = document.getElementById('cmtAdd');
+if (cmtAdd) cmtAdd.onclick = function() {
+  if (!cmtText || !selEl) return;
+  var t = cmtText.value.replace(/^\s+|\s+$/g, '');
+  if (!t) return;
+  var eid = selEl.getAttribute('data-eid');
+  var arr = cmtsOf(eid); arr.push({ t: t, ts: (new Date()).getTime() }); saveCmts(eid, arr);
+  renderCmtList(); refreshCmtBadge(selEl); cmtText.value = '';
+};
+function refreshBmkRead() {
+  var main = document.getElementById('bmkListMain');
+  var info = document.getElementById('readMarkInfo');
+  var bm = $$('[data-eid].has-bmk');
+  if (main) {
+    main.innerHTML = '';
+    bm.forEach(function(el) {
+      var li = document.createElement('li');
+      var dot = document.createElement('span');
+      dot.className = 'dot';
+      dot.style.background = '#155a9c';
+      var tx = document.createElement('span');
+      tx.textContent = (el.textContent || '').slice(0, 80);
+      li.appendChild(dot); li.appendChild(tx);
+      li.onclick = function() {
+        if (el.scrollIntoView) el.scrollIntoView(true);
+        try { window.scrollBy(0, -68); } catch (e) {}
+      };
+      main.appendChild(li);
+    });
+  }
+  if (info) {
+    var readTo = lsGet(LS + 'read');
+    if (readTo) {
+      var t = document.querySelector('[data-eid=""' + readTo + '""]');
+      var lbl = t ? (t.textContent || '').slice(0, 60) : '';
+      info.textContent = '✅ تا اینجا خوانده شد: ' + lbl;
+    } else {
+      info.textContent = 'هنوز نشان «تا اینجا خوانده شد» ندارید.';
+    }
+  }
+}
+var sbBmk = document.getElementById('sbBmk');
+if (sbBmk) sbBmk.onclick = function() {
+  if (!selEl) return;
+  var eid = selEl.getAttribute('data-eid');
+  var k = LS + 'bmk:' + eid;
+  var on = lsGet(k) !== '1';
+  lsSet(k, on ? '1' : '0');
+  if (on) selEl.classList.add('has-bmk'); else selEl.classList.remove('has-bmk');
+  refreshBmkRead();
+};
+var sbRead = document.getElementById('sbRead');
+if (sbRead) sbRead.onclick = function() {
+  if (!selEl) return;
+  $$('[data-eid].read-to').forEach(function(o) { o.classList.remove('read-to'); });
+  var eid = selEl.getAttribute('data-eid');
+  lsSet(LS + 'read', eid);
+  selEl.classList.add('read-to');
+  refreshBmkRead();
+};
+var sbClose = document.getElementById('sbClose');
+if (sbClose) sbClose.onclick = function() {
+  if (selEl) {
+    selEl.classList.remove('selected');
+    lsSet(LS + 'sel:' + selEl.getAttribute('data-eid'), '0');
+  }
+  hideSelbar();
+};
+var _readTo = lsGet(LS + 'read');
+if (_readTo) {
+  var _rEl = document.querySelector('[data-eid=""' + _readTo + '""]');
+  if (_rEl) _rEl.classList.add('read-to');
+}
+refreshBmkRead();
+
+// Copy heading anchor links
+$$('h2.anchorable,h3.anchorable').forEach(function(h) {
+  var b = document.createElement('button');
+  b.className = 'copy-link';
+  b.textContent = '🔗';
+  b.title = 'کپی لینک بخش';
+  b.onclick = function() {
+    var u = '#' + h.id;
+    try {
+      if (window.external && typeof window.external.CopyText === 'function') window.external.CopyText(u);
+    } catch (e) {}
+    b.textContent = '✓';
+    setTimeout(function() { b.textContent = '🔗'; }, 1200);
+  };
+  h.appendChild(b);
+});
+
+// === WPF Host Bridge: Live Typography/Theme Updates, Code Copy, Anchor Scroll & .md Link Navigation ===
 window.copyCodeBlock = function(btn) {
   try {
     var container = btn.parentNode.parentNode;
@@ -681,43 +1709,150 @@ window.scrollToAnchor = function(anchorId) {
   if (!anchorId) return;
   var decoded = anchorId;
   try { decoded = decodeURIComponent(anchorId); } catch (e) {}
-  var el = document.getElementById(decoded) || document.getElementById(anchorId);
+  var el = document.getElementById(decoded)
+        || document.getElementById(anchorId)
+        || document.getElementById('doc-01-' + decoded);
   if (el && el.scrollIntoView) {
     el.scrollIntoView(true);
+    window.scrollBy(0, -68);
   }
 };
 
-document.onclick = function(ev) {
-  ev = ev || window.event;
+window.applyViewerStyle = function(dynamicCss, dir, theme) {
+  try {
+    var htmlEl = document.documentElement;
+    if (dir) {
+      htmlEl.setAttribute('dir', dir);
+      htmlEl.setAttribute('lang', dir === 'rtl' ? 'fa' : 'en');
+    }
+    if (theme) {
+      htmlEl.setAttribute('data-theme', theme);
+      lsSet('theme', theme);
+    }
+    var styleEl = document.getElementById('mdv-dynamic-style');
+    if (!styleEl) {
+      styleEl = document.createElement('style');
+      styleEl.id = 'mdv-dynamic-style';
+      document.getElementsByTagName('head')[0].appendChild(styleEl);
+    }
+    if (styleEl.styleSheet) {
+      styleEl.styleSheet.cssText = dynamicCss;
+    } else {
+      styleEl.textContent = dynamicCss;
+    }
+    return true;
+  } catch (e) {
+    return false;
+  }
+};
+
+// Intercept clicks on links: smooth in-page #anchor scroll OR forward .md / external links to WPF host
+document.addEventListener('click', function(ev) {
   var target = ev.target || ev.srcElement;
-  while (target && target.tagName !== 'A') {
+  while (target && target !== document && (!target.tagName || target.tagName.toUpperCase() !== 'A')) {
     target = target.parentNode;
   }
-  if (!target) return true;
+  if (!target || !target.tagName || target.tagName.toUpperCase() !== 'A') return;
 
   var rawHref = target.getAttribute('href');
-  if (!rawHref) return true;
+  if (!rawHref) return;
 
-  // In-page anchor link (#section)
   if (rawHref.charAt(0) === '#') {
     window.scrollToAnchor(rawHref.substring(1));
     if (ev.preventDefault) ev.preventDefault();
     ev.returnValue = false;
-    return false;
+    return;
   }
 
-  // Forward all link clicks to the WPF host so relative .md links open seamlessly inside the viewer
   if (window.external && typeof window.external.HandleLinkClick === 'function') {
     var handled = window.external.HandleLinkClick(rawHref);
     if (handled) {
       if (ev.preventDefault) ev.preventDefault();
       ev.returnValue = false;
-      return false;
     }
   }
-  return true;
-};
+}, false);
 ";
+        }
+
+        private static string GetIe11DomPolyfillsScript()
+        {
+            return @"
+(function(){
+  if (!String.prototype.includes) {
+    String.prototype.includes = function(search, start) {
+      if (typeof start !== 'number') start = 0;
+      return start + search.length <= this.length && this.indexOf(search, start) !== -1;
+    };
+  }
+  if (!String.prototype.startsWith) {
+    String.prototype.startsWith = function(search, pos) {
+      pos = !pos || pos < 0 ? 0 : +pos;
+      return this.substring(pos, pos + search.length) === search;
+    };
+  }
+  if (window.NodeList && !NodeList.prototype.forEach) {
+    NodeList.prototype.forEach = Array.prototype.forEach;
+  }
+  if (window.Element) {
+    if (!Element.prototype.matches) {
+      Element.prototype.matches = Element.prototype.msMatchesSelector || Element.prototype.webkitMatchesSelector;
+    }
+    if (!Element.prototype.closest) {
+      Element.prototype.closest = function(s) {
+        var el = this;
+        do {
+          if (el.nodeType === 1 && el.matches(s)) return el;
+          el = el.parentElement || el.parentNode;
+        } while (el !== null && el.nodeType === 1);
+        return null;
+      };
+    }
+    if (!Element.prototype.remove) {
+      Element.prototype.remove = function() {
+        if (this.parentNode) this.parentNode.removeChild(this);
+      };
+    }
+    if (!Element.prototype.replaceWith) {
+      Element.prototype.replaceWith = function(node) {
+        if (this.parentNode) this.parentNode.replaceChild(node, this);
+      };
+    }
+  }
+})();";
+        }
+
+        private static string ComputeShortHash(string input)
+        {
+            using (var sha1 = SHA1.Create())
+            {
+                byte[] bytes = sha1.ComputeHash(Encoding.UTF8.GetBytes(input ?? "mdv"));
+                var sb = new StringBuilder(10);
+                for (int i = 0; i < 5; i++)
+                {
+                    sb.Append(bytes[i].ToString("x2"));
+                }
+                return sb.ToString();
+            }
+        }
+
+        private static string GetFallbackMinimalTemplate()
+        {
+            return @"<!DOCTYPE html>
+<html lang=""fa"" dir=""rtl"">
+<head>
+<meta charset=""utf-8"">
+<title>@@TITLE@@</title>
+<style>
+body{margin:0;padding-top:58px;}
+</style>
+</head>
+<body>
+<header class=""top""><div class=""titles""><h1>@@TITLE@@</h1><p>نمایش زنده</p></div><div class=""actions""><button class=""icon-btn"" id=""themeBtn"">🌙</button></div></header>
+<div class=""wrap""><aside class=""sidebar""><h2>فهرست مستندات</h2><ol class=""toc"">@@TOC1@@</ol></aside><main>@@SECTIONS@@</main></div>
+<script>var DOC_NS='@@DOC_NS@@';</script>
+</body>
+</html>";
         }
     }
 }

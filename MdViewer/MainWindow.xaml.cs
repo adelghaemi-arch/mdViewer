@@ -52,6 +52,7 @@ namespace MdViewer
         private string _currentMarkdownContent;
         private string _pendingAnchorId;
         private string _tempRenderHtmlPath;
+        private int _previewSeq;
         private bool _isInitializing = true;
         private bool _suppressSelectionEvents;
 
@@ -60,7 +61,7 @@ namespace MdViewer
             InitializeComponent();
 
             _settings = AppSettings.Load();
-            MarkdownBrowser.ObjectForScripting = new BrowserScriptBridge(OnDocumentLinkClicked);
+            MarkdownBrowser.ObjectForScripting = new BrowserScriptBridge(OnDocumentLinkClicked, OnBrowserThemeChanged);
 
             PopulateFontSelector();
             ApplySettingsToToolbarUi();
@@ -289,7 +290,8 @@ namespace MdViewer
                 UsePersianDigits = _settings.UsePersianDigits,
                 IsDarkTheme = _settings.IsDarkTheme,
                 BaseDirectory = baseDir,
-                FontsDirectory = GetBundledFontsDirectory()
+                FontsDirectory = GetBundledFontsDirectory(),
+                CurrentFilePath = _currentFilePath
             };
 
             string fullHtml = HtmlDocumentBuilder.BuildFullDocument(parsed, options);
@@ -319,6 +321,9 @@ namespace MdViewer
 
         /// <summary>
         /// Writes UTF-8 HTML to a local temp file and navigates WebBrowser via file:// URI.
+        /// A fresh file name is used on every render (preview_&lt;pid&gt;_&lt;seq&gt;.html) and the previous
+        /// preview file is deleted, so IE11/Trident never serves a stale cached DOM when the user
+        /// changes font, size, direction, theme, or the underlying Markdown changes on disk.
         /// Navigating to a local file (rather than NavigateToString) guarantees:
         /// 1) Zero 2MB string limit
         /// 2) Full UTF-8 Persian rendering without mojibake
@@ -328,21 +333,105 @@ namespace MdViewer
         {
             try
             {
-                if (string.IsNullOrEmpty(_tempRenderHtmlPath))
+                string dir = Path.Combine(Path.GetTempPath(), "MdViewerCache");
+                if (!Directory.Exists(dir))
+                    Directory.CreateDirectory(dir);
+
+                int seq = unchecked(++_previewSeq);
+                string newPath = Path.Combine(dir, "preview_" + Process.GetCurrentProcess().Id + "_" + seq + ".html");
+                File.WriteAllText(newPath, html, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+
+                string previous = _tempRenderHtmlPath;
+                _tempRenderHtmlPath = newPath;
+
+                try
                 {
-                    string dir = Path.Combine(Path.GetTempPath(), "MdViewerCache");
-                    if (!Directory.Exists(dir))
-                        Directory.CreateDirectory(dir);
-                    _tempRenderHtmlPath = Path.Combine(dir, "preview_" + Process.GetCurrentProcess().Id + ".html");
+                    if (!string.IsNullOrEmpty(previous) &&
+                        !string.Equals(previous, newPath, StringComparison.OrdinalIgnoreCase) &&
+                        File.Exists(previous))
+                    {
+                        File.Delete(previous);
+                    }
+                }
+                catch
+                {
+                    // Old preview cleanup is best-effort
                 }
 
-                File.WriteAllText(_tempRenderHtmlPath, html, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
-                MarkdownBrowser.Navigate(new Uri(_tempRenderHtmlPath));
+                MarkdownBrowser.Navigate(new Uri(newPath));
             }
             catch
             {
                 // Fallback to NavigateToString if temp directory is unavailable
                 MarkdownBrowser.NavigateToString(html);
+            }
+        }
+
+        /// <summary>
+        /// Applies the current font family / font size / direction / theme to the ALREADY-RENDERED
+        /// document in-place via the applyViewerStyle() bridge script, preserving scroll position
+        /// and sidebar editing state with zero flicker. Falls back to a full re-render when the
+        /// script bridge is unavailable (e.g. document still loading or an unexpected script error).
+        /// </summary>
+        private void ApplyLiveStyleToBrowserOrRender()
+        {
+            try
+            {
+                string fontStack = HtmlDocumentBuilder.BuildFontStackCss(_settings.FontFamily, _settings.UsePersianDigits);
+                string css = HtmlDocumentBuilder.BuildDynamicTypographyCss(fontStack, _settings.FontSizePx, _settings.IsRtl);
+                string dir = _settings.IsRtl ? "rtl" : "ltr";
+                string theme = _settings.IsDarkTheme ? "dark" : "light";
+
+                object result = MarkdownBrowser.InvokeScript("applyViewerStyle", new object[] { css, dir, theme });
+                if (result is bool)
+                {
+                    if ((bool)result)
+                        return;
+                }
+                else if (result != null)
+                {
+                    return;
+                }
+            }
+            catch
+            {
+                // Bridge unavailable — fall through to full re-render
+            }
+
+            RenderCurrentMarkdown();
+        }
+
+        /// <summary>
+        /// Called by the in-page theme button (#themeBtn rendered by template.html) through the
+        /// window.external bridge so the WPF toolbar toggle stays in sync with the in-page state.
+        /// </summary>
+        private void OnBrowserThemeChanged(bool isDark)
+        {
+            try
+            {
+                if (_settings.IsDarkTheme != isDark)
+                {
+                    _settings.IsDarkTheme = isDark;
+                    _settings.Save();
+                }
+
+                if (Dispatcher.CheckAccess())
+                {
+                    TglDarkTheme.IsChecked = isDark;
+                    TxtThemeLabel.Text = isDark ? "☀️ حالت روز" : "🌙 حالت شب";
+                }
+                else
+                {
+                    Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        TglDarkTheme.IsChecked = isDark;
+                        TxtThemeLabel.Text = isDark ? "☀️ حالت روز" : "🌙 حالت شب";
+                    }));
+                }
+            }
+            catch
+            {
+                // Toolbar sync failure is non-critical
             }
         }
 
@@ -615,7 +704,31 @@ namespace MdViewer
             if (e.Uri == null)
                 return;
 
-            // Always allow our generated preview temp file
+            // Always allow our generated preview temp files (preview_<pid>_<seq>.html)
+            if (e.Uri.IsFile)
+            {
+                try
+                {
+                    string local = e.Uri.LocalPath;
+                    string name = Path.GetFileName(local);
+                    string tempRoot = Path.GetFullPath(Path.Combine(Path.GetTempPath(), "MdViewerCache"));
+                    string parent = Path.GetFullPath(Path.GetDirectoryName(local) ?? string.Empty);
+                    string expectedPrefix = "preview_" + Process.GetCurrentProcess().Id + "_";
+
+                    if (string.Equals(parent, tempRoot, StringComparison.OrdinalIgnoreCase) &&
+                        name.StartsWith(expectedPrefix, StringComparison.OrdinalIgnoreCase) &&
+                        name.EndsWith(".html", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return;
+                    }
+                }
+                catch
+                {
+                    // Fall through to the checks below
+                }
+            }
+
+            // Backward-compatible allow for the legacy single preview path
             if (!string.IsNullOrEmpty(_tempRenderHtmlPath) &&
                 e.Uri.IsFile &&
                 string.Equals(Path.GetFullPath(e.Uri.LocalPath), Path.GetFullPath(_tempRenderHtmlPath), StringComparison.OrdinalIgnoreCase))
@@ -714,6 +827,15 @@ namespace MdViewer
         {
             try
             {
+                string dir = Path.Combine(Path.GetTempPath(), "MdViewerCache");
+                if (Directory.Exists(dir))
+                {
+                    foreach (string f in Directory.GetFiles(dir, "preview_" + Process.GetCurrentProcess().Id + "_*.html"))
+                    {
+                        try { File.Delete(f); } catch { }
+                    }
+                }
+
                 if (!string.IsNullOrEmpty(_tempRenderHtmlPath) && File.Exists(_tempRenderHtmlPath))
                     File.Delete(_tempRenderHtmlPath);
             }
@@ -851,7 +973,7 @@ namespace MdViewer
             {
                 _settings.FontFamily = selected.CssFontFamily;
                 _settings.Save();
-                RenderCurrentMarkdown();
+                ApplyLiveStyleToBrowserOrRender();
             }
         }
 
@@ -873,7 +995,7 @@ namespace MdViewer
                 _settings.FontSizePx = next;
                 UpdateFontSizeBadge();
                 _settings.Save();
-                RenderCurrentMarkdown();
+                ApplyLiveStyleToBrowserOrRender();
             }
         }
 
@@ -882,7 +1004,7 @@ namespace MdViewer
             _settings.IsRtl = TglRtl.IsChecked == true;
             TxtDirectionLabel.Text = _settings.IsRtl ? "جهت: راست‌به‌چپ (RTL)" : "جهت: چپ‌به‌راست (LTR)";
             _settings.Save();
-            RenderCurrentMarkdown();
+            ApplyLiveStyleToBrowserOrRender();
         }
 
         private void TglPersianDigits_Click(object sender, RoutedEventArgs e)
@@ -898,7 +1020,7 @@ namespace MdViewer
             _settings.IsDarkTheme = TglDarkTheme.IsChecked == true;
             TxtThemeLabel.Text = _settings.IsDarkTheme ? "☀️ حالت روز" : "🌙 حالت شب";
             _settings.Save();
-            RenderCurrentMarkdown();
+            ApplyLiveStyleToBrowserOrRender();
         }
 
         private void TglSidebar_Click(object sender, RoutedEventArgs e)
@@ -1094,8 +1216,9 @@ namespace MdViewer
                 else if (e.Key == Key.D0 || e.Key == Key.NumPad0)
                 {
                     _settings.FontSizePx = 16;
+                    _settings.Save();
                     UpdateFontSizeBadge();
-                    RenderCurrentMarkdown();
+                    ApplyLiveStyleToBrowserOrRender();
                     e.Handled = true;
                 }
             }

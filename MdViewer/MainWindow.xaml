@@ -161,12 +161,14 @@
                     <TextBlock x:Name="TxtThemeLabel" Text="🌙 حالت شب"/>
                 </ToggleButton>
 
+                <!-- Toggles the outer WPF panel (folder files / recent files). The template itself
+                     already includes its own right-hand sidebar with TOC + search inside the viewer. -->
                 <ToggleButton x:Name="TglSidebar"
                               Style="{StaticResource ToolbarToggleStyle}"
-                              IsChecked="True"
+                              IsChecked="False"
                               Click="TglSidebar_Click"
-                              ToolTip="نمایش / پنهان‌سازی پنل فهرست مطالب و فایل‌ها">
-                    <TextBlock Text="📑 پنل کناری"/>
+                              ToolTip="نمایش / پنهان‌سازی پنل پوشه و دسترسی سریع (فایل‌ها و فایل‌های اخیر)">
+                    <TextBlock Text="📁 پنل پوشه و اخیر"/>
                 </ToggleButton>
 
                 <Button Style="{StaticResource PrimaryToolbarButtonStyle}"
@@ -197,10 +199,11 @@
                     Background="{StaticResource SidebarBgBrush}"
                     BorderBrush="{StaticResource SidebarBorderBrush}"
                     BorderThickness="0,0,1,0">
-                <TabControl x:Name="SidebarTabs"
+                    <TabControl x:Name="SidebarTabs"
                             Background="Transparent"
                             BorderThickness="0"
-                            Padding="4">
+                            Padding="4"
+                            SelectedIndex="1">
                     <!-- Tab 1: Table of Contents -->
                     <TabItem Header="📑 سرفصل‌ها">
                         <Grid Margin="4,8,4,4">

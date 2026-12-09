@@ -40,6 +40,7 @@
 | **انتخاب آزادانه فونت و اندازه قلم** | بارگذاری خودکار تمام فونت‌های نصب‌شده در ویندوز (`IRANSans`, `Dana`, `Tahoma`, `Segoe UI`, ...) در نوار ابزار بالا همراه با بزرگ‌نمایی سریع. |
 | **تبدیل هوشمند اعداد به فارسی (`۰-۹`)** | اعداد داخل متن و جدول‌ها خودکار فارسی می‌شوند، اما اعداد فنی داخل بلوک‌های کد (`` `code` `` و ` ``` `) دست‌نخورده و انگلیسی باقی می‌مانند. |
 | **پیمایش واقعی لینک‌های `.md`** | کلیک روی لینک‌هایی مثل `[بخش بعد](02-guide.md#نصب)` بدون خروج از برنامه، همان فایل را باز کرده و با دکمه‌های **«→ قبلی / بعدی ←»** قابل پیمایش است. |
+| **رندر یکپارچه با قالب `template.html`** | نمای زنده داخل برنامه دقیقاً همان قالب حرفه‌ای خروجی تک‌فایلی را استفاده می‌کند؛ تغییر فونت، اندازه قلم، جهت متن و پوسته **بدون رفرش و با حفظ اسکرول** اعمال می‌شود. |
 | **رندر کامل GFM و جداول حرفه‌ای** | پشتیبانی از جداول با تراز ستون‌ها، چک‌لیست‌ها (`- [x]`), هشدارهای گیت‌هاب (`[!TIP]`, `[!WARNING]`), پانویس‌ها، متادیتای YAML و کپی کد. |
 | **ساخت `HTML` آفلاین تک‌فایلی در یک کلیک** | تجمیع خودکار فایل اصلی و لینک‌های آن در یک فایل `.html` هم‌نام در کنار سورس با پشتیبانی از هایلایت، یادداشت‌گذاری و موبایل. |
 | **بارگذاری زنده (`Live Reload`)** | اگر فایل `.md` را در VS Code، Obsidian یا Notepad++ ویرایش و ذخیره کنید، صفحه نمایش در لحظه به‌روزرسانی می‌شود. |
@@ -50,14 +51,18 @@
 
 ### ۱. تایپوگرافی استاندارد فارسی و دوزبانه
 - فونت پیش‌فرض **Vazirmatn (اعداد فارسی)** به صورت توکار در رابط کاربری و موتور رندر وب.
-- امکان تغییر آنی فونت از منوی کشویی نوار ابزار و تنظیم سایز متن با دکمه‌های `A+` و `A-`.
+- امکان تغییر آنی فونت از منوی کشویی نوار ابزار و تنظیم سایز متن با دکمه‌های `A+` و `A-`؛ این تغییرات **بلافاصله و بدون بارگذاری مجدد صفحه** با حفظ موقعیت اسکرول و حالت ویرایش اعمال می‌شوند.
 - تشخیص هوشمند بلوک‌های کد و نمایش خودکار آن‌ها به صورت چپ‌به‌راست (`LTR`) همراه با هایلایت نحوی و دکمه **«کپی کد»**.
-- مجهز به **پوسته روشن (روز)** و **حالت شب (Dark Mode)** چشم‌نواز برای مطالعه طولانی‌مدت.
+- مجهز به **پوسته روشن (روز)** و **حالت شب (Dark Mode)** چشم‌نواز برای مطالعه طولانی‌مدت؛ دکمه تغییر پوسته هم در نوار ابزار و هم داخل خود صفحه (دکمه 🌙 در هدر قالب) موجود و با هم همگام است.
 
-### ۲. پنل کناری هوشمند (۳ زبانه کاربردی)
-- **📑 سرفصل‌ها (Table of Contents)**: استخراج خودکار ساختار درختی سرفصل‌های `H1` تا `H6` سند فعلی با پرش سریع با یک کلیک.
+### ۱.۵ نمایش زنده دقیقاً با همان قالب `template.html`
+فایل‌های `.md` داخل برنامه با همان قالب صفحه‌آرایی حرفه‌ای خروجی آفلاین تک‌فایلی رندر می‌شوند: **هدر ثابت**، کارت مرکزی سند، **نوار کناری داخلی** (فهرست مطالب + جستجوی زنده + برجسته‌سازی‌ها)، جدول‌های تراز‌شده، هایلایت پنج‌رنگ، یادداشت‌گذاری و خواندن «تا اینجا خوانده شد». لینک‌های `.md` داخل این قالب مستقیماً در خود برنامه باز می‌شوند و فایل‌های هم‌پوشه نیز در پایین فهرست مطالب قالب به‌صورت گروه «📁 فایل‌های همین پوشه» قابل پیمایش هستند. هر تغییری در `template.html` که در کنار `MdViewer.exe` قرار دارد، هم خروجی PDF/HTML و هم نمای زنده داخل برنامه را به‌روز می‌کند.
+
+### ۲. پنل کناری بیرونی (۲ زبانه — تاشو، پیش‌فرض بسته)
+نوار کناری قالب داخل سند (TOC داخلی) همیشه فعال است؛ پنل بیرونی برنامه فقط برای دسترسی سریع کمکی است و به‌صورت پیش‌فرض بسته است:
 - **📁 فایل‌های هم‌پوشه**: نمایش تمام فایل‌های `.md` موجود در پوشه جاری برای جابه‌جایی سریع بین مستندات یک پروژه.
 - **🕒 فایل‌های اخیر**: دسترسی سریع به آخرین اسناد بازشده.
+- اگر فهرست سرفصل برنامه‌ای را هم بخواهید، از همان پنل تب «📑 سرفصل‌ها» استفاده کنید.
 
 ### ۳. راحتی کاربری در ویندوز
 - پشتیبانی کامل از **کشیدن و رها کردن (Drag & Drop)** فایل مارک‌داون یا یک پوشه کامل به داخل پنجره برنامه.
@@ -98,6 +103,9 @@ MdViewer.exe docs\README.md --export --discover same_dir -o out.html
 
 :: تبدیل تک‌صفحه‌ای با قالب سفارشی
 MdViewer.exe docs\README.md --export --discover single -t my-template.html
+
+:: بررسی سلامت موتور نمایش زنده (تولید همان HTML داخل برنامه را به بیرون دامپ می‌کند)
+MdViewer.exe docs\README.md --preview-check -o preview-check.html
 ```
 
 ---
@@ -149,6 +157,7 @@ mdViewer/
 ├── MdViewer.sln                           # فایل Solution ویژوال استودیو
 ├── build.bat                              # اسکریپت ساخت خودکار یک‌کلیکی روی ویندوز
 ├── .github/workflows/build-windows.yml    # ساخت خودکار فایل اجرایی در GitHub Actions
+├── tools/check_embedded_js.py             # استخراج و اعتبارسنجی اسکریپت توکار نمایش زنده (ES5/IE11) با node --check
 ├── Samples/                               # مستندات نمونه فارسی با جدول و لینک‌های متقابل
 │   ├── راهنمای-اصلی.md
 │   ├── جداول-پیشرفته.md
@@ -187,6 +196,8 @@ mdViewer/
 ## English Summary
 
 **MD Viewer** is a fast, zero-dependency Windows desktop application targeting **.NET Framework 4.5 (WPF)** designed for reading **Markdown (`.md`)** documents with a clean web-rendered layout, **RTL-first typography**, bundled **Vazirmatn (Persian Digits)** font, seamless **inter-document `.md` link navigation** (with Back/Forward history), and a built-in **Single-File Offline HTML Bundle Exporter** (`single` / `all` / `same_dir` link discovery modes using an editable `template.html` beside the executable).
+
+The live desktop preview renders through the **same `template.html`** used by the offline exporter (fixed top header, TOC/search sidebar, highlight & annotation tooling), while font family, font size, direction (RTL/LTR), Persian digits and dark/light theme are applied **instantly in-place** via an ES5/IE11-compatible bridge script — no page reload, no scroll-position loss. The `--preview-check` CLI flag headlessly validates the generated live-viewer HTML (placeholder substitution, bridge presence, doc section markup) for CI pipelines.
 
 ### Quick Build on Windows
 Double-click `build.bat` or run:

@@ -30,6 +30,14 @@ jobs:
             exit $LASTEXITCODE
           }
 
+      - name: Verify Embedded Live-Viewer JavaScript (ES5 / IE11 safe)
+        shell: pwsh
+        run: |
+          python tools/check_embedded_js.py build_embedded_js_check.js
+          if ($LASTEXITCODE -ne 0) { Write-Output "::error::ES6 token found in embedded live-viewer script"; exit 1 }
+          node --check build_embedded_js_check.js
+          if ($LASTEXITCODE -ne 0) { Write-Output "::error::Embedded live-viewer script has a syntax error"; exit 1 }
+
       - name: Smoke-test CLI Offline HTML Export on Samples
         shell: pwsh
         run: |
@@ -45,6 +53,29 @@ jobs:
           }
           $size = (Get-Item $outHtml).Length
           Write-Host "Smoke-test HTML generated successfully ($size bytes)"
+          Remove-Item $outHtml -Force
+
+      - name: Smoke-test Live Viewer HTML Generation (--preview-check)
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path "MdViewer/bin/Release/MdViewer.exe").Path
+          $sample = (Resolve-Path "Samples/راهنمای-اصلی.md").Path
+          $outHtml = Join-Path (Resolve-Path "dist").Path "preview-check.html"
+          $p = Start-Process -FilePath $exe -ArgumentList @($sample, "--preview-check", "-o", $outHtml) -Wait -PassThru
+          if ($p.ExitCode -ne 0 -or -not (Test-Path $outHtml)) {
+            Write-Output "::error::Live viewer preview-check failed (ExitCode=$($p.ExitCode))"
+            exit 1
+          }
+          $html = Get-Content $outHtml -Raw
+          $markers = @('id="mdv-dynamic-style"', 'applyViewerStyle', '<section class="doc" id="doc-01"', 'data-theme="dark"')
+          foreach ($needle in $markers) {
+            if ($html.IndexOf($needle, [System.StringComparison]::OrdinalIgnoreCase) -lt 0) {
+              Write-Output "::error::Live viewer HTML missing expected marker: $needle"
+              exit 1
+            }
+          }
+          $size = (Get-Item $outHtml).Length
+          Write-Host "Live viewer preview-check generated successfully ($size bytes)"
           Remove-Item $outHtml -Force
 
       - name: Package Portable Release Folder

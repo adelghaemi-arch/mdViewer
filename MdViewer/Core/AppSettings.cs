@@ -23,7 +23,9 @@ namespace MdViewer.Core
             IsRtl = true;
             UsePersianDigits = true;
             IsDarkTheme = false;
-            ShowSidebar = true;
+            // The template already ships with its own richt-hand sidebar (TOC + search + highlights),
+            // so the outer WPF panel starts collapsed by default to avoid a double-TOC experience.
+            ShowSidebar = false;
             RecentFiles = new List<string>();
         }
 

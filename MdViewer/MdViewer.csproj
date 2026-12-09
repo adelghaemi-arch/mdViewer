@@ -96,26 +96,14 @@
     <!-- WPF Pack Resources (Window Icon, Toolbar Logo, Native WPF UI Vazirmatn Font) -->
     <Resource Include="Assets\app.ico" />
     <Resource Include="Assets\app-icon.png" />
-    <Resource Include="Assets\Fonts\Vazirmatn-FD-Regular.ttf">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </Resource>
-    <Resource Include="Assets\Fonts\Vazirmatn-FD-Medium.ttf">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </Resource>
-    <Resource Include="Assets\Fonts\Vazirmatn-FD-SemiBold.ttf">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </Resource>
-    <Resource Include="Assets\Fonts\Vazirmatn-FD-Bold.ttf">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </Resource>
-    <Resource Include="Assets\Fonts\Vazirmatn-Regular.ttf">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </Resource>
-    <Resource Include="Assets\Fonts\Vazirmatn-Bold.ttf">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </Resource>
+    <Resource Include="Assets\Fonts\Vazirmatn-FD-Regular.ttf" />
+    <Resource Include="Assets\Fonts\Vazirmatn-FD-Medium.ttf" />
+    <Resource Include="Assets\Fonts\Vazirmatn-FD-SemiBold.ttf" />
+    <Resource Include="Assets\Fonts\Vazirmatn-FD-Bold.ttf" />
+    <Resource Include="Assets\Fonts\Vazirmatn-Regular.ttf" />
+    <Resource Include="Assets\Fonts\Vazirmatn-Bold.ttf" />
 
-    <!-- Webfont files copied alongside executable so WebBrowser @font-face loads offline -->
+    <!-- Webfont (.ttf & .woff2) files copied alongside executable so IE11/Edge WebBrowser @font-face loads 100% offline -->
     <Content Include="Assets\Fonts\Vazirmatn-FD-Regular.woff2">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
@@ -135,7 +123,7 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
 
-    <!-- Editable Offline HTML Template placed directly beside MdViewer.exe -->
+    <!--Editable Offline HTML Template placed directly beside MdViewer.exe -->
     <Content Include="template.html">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
@@ -154,5 +142,11 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
   </ItemGroup>
+  <Target Name="CopyBundledTtfFonts" AfterTargets="Build">
+    <MakeDir Directories="$(OutputPath)Assets\Fonts" />
+    <Copy SourceFiles="Assets\Fonts\Vazirmatn-FD-Regular.ttf;Assets\Fonts\Vazirmatn-FD-Medium.ttf;Assets\Fonts\Vazirmatn-FD-SemiBold.ttf;Assets\Fonts\Vazirmatn-FD-Bold.ttf;Assets\Fonts\Vazirmatn-Regular.ttf;Assets\Fonts\Vazirmatn-Bold.ttf"
+          DestinationFolder="$(OutputPath)Assets\Fonts"
+          SkipUnchangedFiles="true" />
+  </Target>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
 </Project>
