@@ -20,7 +20,7 @@ jobs:
         shell: pwsh
         run: msbuild MdViewer.sln /p:Configuration=Release /p:Platform="Any CPU" /v:minimal
 
-      - name: Generate preview-check HTML from the tables sample
+      - name: Generate preview-check HTML and emit inline-code contexts as annotations
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
@@ -28,28 +28,21 @@ jobs:
           $sample = (Resolve-Path "Samples/جداول-پیشرفته.md").Path
           $out = (Join-Path (Resolve-Path "dist").Path "preview.html")
           $p = Start-Process -FilePath $exe -ArgumentList @($sample, "--preview-check", "-o", $out) -Wait -PassThru
-          Write-Host "preview-check exit=$($p.ExitCode)"
-          (Get-Item $out).Length | ForEach-Object { Write-Host "bytes=$_" }
+          Write-Host "preview-check exit=$($p.ExitCode) bytes=$((Get-Item $out).Length)"
 
-          Write-Host "==== inline-code occurrences ===="
-          Select-String -Path $out -Pattern "inline-code" | ForEach-Object { $_.Line }
-          Write-Host "==== code tag raw bytes ===="
-          $text = Get-Content $out -Raw
-          $idx = 0
-          while (($idx = $text.IndexOf("md-inline-code", $idx, [System.StringComparison]::Ordinal)) -ge 0) {
-            $start = [Math]::Max(0, $idx - 80)
-            $len = [Math]::Min(160, $text.Length - $start)
-            Write-Host ("..." + $text.Substring($start, $len).Replace("`r", "\\r").Replace("`n", "\\n"))
-            Write-Host "----"
-            $idx += 1
+          $text = Get-Content $out -Raw -Encoding UTF8
+
+          function Emit-Ctx([string]$needle, [int]$before, [int]$maxCount) {
+            $idx = 0; $n = 0
+            while (($idx = $text.IndexOf($needle, $idx, [System.StringComparison]::Ordinal)) -ge 0 -and $n -lt $maxCount) {
+              $s = [Math]::Max(0, $idx - $before)
+              $len = [Math]::Min(220, $text.Length - $s)
+              $frag = $text.Substring($s, $len) -replace "`r"," " -replace "`n"," "
+              Write-Host "::error file=preview.html::CTX[$needle] $frag"
+              $idx += $needle.Length; $n++
+            }
           }
-          Write-Host "==== mark occurrences (first 3) ===="
-          $idx = 0; $n = 0
-          while (($idx = $text.IndexOf("<mark", $idx, [System.StringComparison]::Ordinal)) -ge 0 -and $n -lt 3) {
-            Write-Host ("..." + $text.Substring([Math]::Max(0, $idx - 30), 120).Replace("`r", "\\r").Replace("`n", "\\n"))
-            Write-Host "----"
-            $idx += 1; $n++
-          }
-          Write-Host "==== table-wrap first occurrence ===="
-          $ti = $text.IndexOf("table-wrap")
-          if ($ti -ge 0) { Write-Host $text.Substring([Math]::Max(0, $ti - 60), 300).Replace("`r", "\\r").Replace("`n", "\\n") }
+
+          Emit-Ctx "md-inline-code" 40 6
+          Emit-Ctx "42ms" 30 3
+          Emit-Ctx "id=\"mdv-dynamic-style\"" 0 1
