@@ -56,7 +56,7 @@ jobs:
             document.body.appendChild(pre);
           }, false);
           </script>
-          '@
+'@
           $idx = $html.LastIndexOf('</body>', [System.StringComparison]::OrdinalIgnoreCase)
           $html2 = $html.Substring(0, $idx) + $diag + $html.Substring($idx)
           $diagOut = Join-Path (Resolve-Path "dist").Path "preview_diag.html"
