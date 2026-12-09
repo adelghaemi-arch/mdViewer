@@ -1,0 +1,54 @@
+name: Preview Dump (debug)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ arena/2a7ef234-mdviewer ]
+    paths: [ .github/workflows/preview-dump.yml ]
+
+jobs:
+  dump:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Build MdViewer (.NET Framework 4.5 Release)
+        shell: pwsh
+        run: msbuild MdViewer.sln /p:Configuration=Release /p:Platform="Any CPU" /v:minimal
+
+      - name: Generate preview-check HTML and emit code-span contexts as annotations
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $exe = (Resolve-Path "MdViewer/bin/Release/MdViewer.exe").Path
+          $sample = (Resolve-Path "Samples/راهنمای-اصلی.md").Path
+          $out = (Join-Path (Resolve-Path "dist").Path "preview.html")
+          $p = Start-Process -FilePath $exe -ArgumentList @($sample, "--preview-check", "-o", $out) -Wait -PassThru
+          Write-Host "preview-check exit=$($p.ExitCode) bytes=$((Get-Item $out).Length)"
+
+          $text = Get-Content $out -Raw -Encoding UTF8
+
+          # Show the exact region around the paragraph describing the digits table
+          $anchor = $text.IndexOf("ارقام انگلیسی")
+          if ($anchor -ge 0) {
+            $frag = $text.Substring($anchor, [Math]::Min(700, $text.Length - $anchor)) -replace "`r"," " -replace "`n"," "
+            Write-Host "::error file=preview.html::PARA=$frag"
+          } else {
+            Write-Host "::error file=preview.html::anchor ارقام not found"
+          }
+
+          # List every md-inline-code occurrence with hex dump of the inner text (first 40 bytes each)
+          $idx = 0; $n = 0
+          while (($idx = $text.IndexOf('md-inline-code', $idx)) -ge 0 -and $n -lt 12) {
+            $s = $text.IndexOf('>', $idx) + 1
+            $e = $text.IndexOf('</code>', $s)
+            $inner = $text.Substring($s, $e - $s)
+            $bytes = [System.Text.Encoding]::UTF8.GetBytes($inner)
+            $hex = ($bytes | ForEach-Object { $_.ToString('x2') }) -join ' '
+            Write-Host "::error file=preview.html::CODE[$n] inner=[$inner] utf8=[$hex]"
+            $idx = $e + 7; $n++
+          }
