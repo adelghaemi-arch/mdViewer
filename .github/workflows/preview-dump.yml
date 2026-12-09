@@ -20,7 +20,7 @@ jobs:
         shell: pwsh
         run: msbuild MdViewer.sln /p:Configuration=Release /p:Platform="Any CPU" /v:minimal
 
-      - name: Generate preview-check HTML and emit inline-code contexts as annotations
+      - name: Generate preview.html and run headless Edge diagnostics
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
@@ -29,20 +29,52 @@ jobs:
           $out = (Join-Path (Resolve-Path "dist").Path "preview.html")
           $p = Start-Process -FilePath $exe -ArgumentList @($sample, "--preview-check", "-o", $out) -Wait -PassThru
           Write-Host "preview-check exit=$($p.ExitCode) bytes=$((Get-Item $out).Length)"
+          ::error file=preview.html::hasDynamic=$((Get-Content $out -Raw).Contains('id="mdv-dynamic-style"'))
 
-          $text = Get-Content $out -Raw -Encoding UTF8
-
-          function Emit-Ctx([string]$needle, [int]$before, [int]$maxCount) {
-            $idx = 0; $n = 0
-            while (($idx = $text.IndexOf($needle, $idx, [System.StringComparison]::Ordinal)) -ge 0 -and $n -lt $maxCount) {
-              $s = [Math]::Max(0, $idx - $before)
-              $len = [Math]::Min(220, $text.Length - $s)
-              $frag = $text.Substring($s, $len) -replace "`r"," " -replace "`n"," "
-              Write-Host "::error file=preview.html::CTX[$needle] $frag"
-              $idx += $needle.Length; $n++
+          # Build a diagnostic copy: append an ES5 diagnostic script before </body>
+          $html = Get-Content $out -Raw -Encoding UTF8
+          $diag = @'
+          <script>
+          window.addEventListener('load', function () {
+            var out = [];
+            function cs(el) { return el.currentStyle || window.getComputedStyle(el, null); }
+            var codes = document.querySelectorAll('code');
+            out.push('codeCount=' + codes.length);
+            for (var i = 0; i < Math.min(codes.length, 4); i++) {
+              var c = codes[i], s = cs(c), r = c.getBoundingClientRect();
+              out.push('code[' + i + '] text=[' + (c.innerText || c.textContent) + '] w=' + Math.round(r.width) +
+                ' color=' + s.color + ' bg=' + s.backgroundColor + ' font=' + s.fontFamily +
+                ' size=' + s.fontSize + ' weight=' + s.fontWeight + ' display=' + s.display);
             }
-          }
+            var bodyCS = cs(document.body);
+            out.push('body font=' + bodyCS.fontFamily + ' size=' + bodyCS.fontSize + ' weight=' + bodyCS.fontWeight);
+            var marks = document.querySelectorAll('mark');
+            out.push('markCount=' + marks.length);
+            var pre = document.createElement('pre');
+            pre.id = 'mdvdiag';
+            pre.textContent = 'MDVDIAG\n' + out.join('\n');
+            document.body.appendChild(pre);
+          }, false);
+          </script>
+          '@
+          $idx = $html.LastIndexOf('</body>', [System.StringComparison]::OrdinalIgnoreCase)
+          $html2 = $html.Substring(0, $idx) + $diag + $html.Substring($idx)
+          $diagOut = Join-Path (Resolve-Path "dist").Path "preview_diag.html"
+          [System.IO.File]::WriteAllText($diagOut, $html2, (New-Object System.Text.UTF8Encoding($false)))
 
-          Emit-Ctx "md-inline-code" 40 6
-          Emit-Ctx "42ms" 30 3
-          Emit-Ctx "id=\"mdv-dynamic-style\"" 0 1
+          $edge = @(
+            "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe",
+            "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe"
+          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          Write-Host "edge=$edge"
+          $dom = & $edge --headless=new --disable-gpu --virtual-time-budget=9000 --dump-dom "file:///$($diagOut -replace '\\','/')" 2>$null
+          $joined = ($dom -join "`n")
+          $m = [regex]::Match($joined, 'MDVDIAG[\s\S]*?</pre>')
+          if ($m.Success) {
+            $lines = ($m.Value -replace '</pre>','' -replace '<pre[^>]*>','') -split "`n"
+            foreach ($ln in $lines) { if ($ln.Trim()) { Write-Host "::error file=diag::$($ln.Trim())" } }
+          } else {
+            Write-Host "::error file=diag::NO DIAG PRE FOUND; dom tail:"
+            $tail = $joined.Substring([Math]::Max(0, $joined.Length - 800))
+            Write-Host "::error file=diag::$($tail -replace '`r|`n',' ')"
+          }
