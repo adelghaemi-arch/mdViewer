@@ -106,6 +106,10 @@ MdViewer.exe docs\README.md --export --discover single -t my-template.html
 
 :: بررسی سلامت موتور نمایش زنده (تولید همان HTML داخل برنامه را به بیرون دامپ می‌کند)
 MdViewer.exe docs\README.md --preview-check -o preview-check.html
+
+:: بررسی رندر واقعی داخل WPF WebBrowser (IE11/Trident): استایل محاسبه‌شده و پیکسل‌های
+:: رنگی هر عنصر <code> و اولین <mark> را در فایل خروجی می‌نویسد (برای عیب‌یابی CI)
+MdViewer.exe docs\README.md --live-dom-check -o livedom.txt
 ```
 
 ---
@@ -197,7 +201,7 @@ mdViewer/
 
 **MD Viewer** is a fast, zero-dependency Windows desktop application targeting **.NET Framework 4.5 (WPF)** designed for reading **Markdown (`.md`)** documents with a clean web-rendered layout, **RTL-first typography**, bundled **Vazirmatn (Persian Digits)** font, seamless **inter-document `.md` link navigation** (with Back/Forward history), and a built-in **Single-File Offline HTML Bundle Exporter** (`single` / `all` / `same_dir` link discovery modes using an editable `template.html` beside the executable).
 
-The live desktop preview renders through the **same `template.html`** used by the offline exporter (fixed top header, TOC/search sidebar, highlight & annotation tooling), while font family, font size, direction (RTL/LTR), Persian digits and dark/light theme are applied **instantly in-place** via an ES5/IE11-compatible bridge script — no page reload, no scroll-position loss. The `--preview-check` CLI flag headlessly validates the generated live-viewer HTML (placeholder substitution, bridge presence, doc section markup) for CI pipelines.
+The live desktop preview renders through the **same `template.html`** used by the offline exporter (fixed top header, TOC/search sidebar, highlight & annotation tooling), while font family, font size, direction (RTL/LTR), Persian digits and dark/light theme are applied **instantly in-place** via an ES5/IE11-compatible bridge script — no page reload, no scroll-position loss. The `--preview-check` CLI flag headlessly validates the generated live-viewer HTML (placeholder substitution, bridge presence, doc section markup) for CI pipelines. The companion `--live-dom-check` flag goes one step further: it renders the live-viewer HTML inside the real WPF `WebBrowser` control (IE11/Trident) and writes per-element diagnostics (innerText, computed color/background/font, bounding rect, plus a dark-pixel paint count captured via `WM_PRINT`) for inline `<code>` elements and the first `<mark>` to a text file — so font/rendering regressions can be caught without a display.
 
 ### Quick Build on Windows
 Double-click `build.bat` or run:
