@@ -19,7 +19,16 @@ jobs:
         uses: microsoft/setup-msbuild@v2
 
       - name: Build MdViewer (.NET Framework 4.5 Release)
-        run: msbuild MdViewer.sln /p:Configuration=Release /p:Platform="Any CPU" /v:normal
+        shell: pwsh
+        run: |
+          $logFile = "msbuild_out.txt"
+          msbuild MdViewer.sln /p:Configuration=Release /p:Platform="Any CPU" /v:minimal 2>&1 | Tee-Object -FilePath $logFile
+          if ($LASTEXITCODE -ne 0) {
+            foreach ($line in (Get-Content $logFile | Where-Object { $_ -match "error " })) {
+              Write-Output "::error::$line"
+            }
+            exit $LASTEXITCODE
+          }
 
       - name: Package Portable Release Folder
         shell: pwsh
