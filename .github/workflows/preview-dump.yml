@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [ arena/2a7ef234-mdviewer ]
-    paths: [ .github/workflows/preview-dump.yml, MdViewer/App.xaml.cs ]
+    paths: [ .github/workflows/preview-dump.yml, MdViewer/App.xaml.cs, MdViewer/Core/HtmlDocumentBuilder.cs ]
 
 jobs:
   dump:
