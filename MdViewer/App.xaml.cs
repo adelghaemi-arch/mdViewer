@@ -288,6 +288,25 @@ namespace MdViewer
 
         private static readonly Guid IidIViewObject = new Guid("0000030A-0000-0000-C000-000000000046");
 
+        [ComImport]
+        [Guid("0000030A-0000-0000-C000-000000000046")]
+        [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface ITridentViewObject
+        {
+            [PreserveSig]
+            int Draw(uint dwDrawAspect, int lindex, IntPtr pvAspect, IntPtr ptd, IntPtr hicTargetDev, IntPtr hdcDraw,
+                     ref ProbeRect lprcBounds, IntPtr lprcWBounds, IntPtr pfnContinue, IntPtr dwContinue);
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct ProbeRect
+        {
+            public int left;
+            public int top;
+            public int right;
+            public int bottom;
+        }
+
         /// <summary>
         /// Renders the current WebBrowser content into an off-screen DIB via IViewObject::Draw and
         /// reports how many dark pixels each element rect from the JS diagnostics contains.
@@ -357,7 +376,7 @@ namespace MdViewer
                 Marshal.Release(pUnk);
             }
 
-            var vo = (System.Runtime.InteropServices.ComTypes.IViewObject)Marshal.GetObjectForIUnknown(pVO);
+            var vo = (ITridentViewObject)Marshal.GetObjectForIUnknown(pVO);
             Marshal.Release(pVO);
 
             IntPtr hdcMem = IntPtr.Zero;
@@ -381,7 +400,7 @@ namespace MdViewer
                     return null;
                 oldObj = SelectObject(hdcMem, hdibSection);
 
-                var bounds = new System.Runtime.InteropServices.ComTypes.RECT
+                var bounds = new ProbeRect
                 {
                     left = 0,
                     top = 0,
@@ -390,7 +409,7 @@ namespace MdViewer
                 };
 
                 // DVASPECT_CONTENT = 1, lindex = -1 (all levels)
-                vo.Draw(1, -1, IntPtr.Zero, null, IntPtr.Zero, hdcMem, ref bounds, IntPtr.Zero, IntPtr.Zero, 0);
+                vo.Draw(1, -1, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, hdcMem, ref bounds, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
 
                 var pixels = new byte[width * height * 4];
                 Marshal.Copy(ppvBits, pixels, 0, pixels.Length);
