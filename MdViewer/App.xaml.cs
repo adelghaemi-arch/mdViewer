@@ -3,6 +3,7 @@ using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Collections.Generic;
 using System.Windows;
 using MdViewer.Core;
 
@@ -151,23 +152,9 @@ namespace MdViewer
                 {
                     if (finished) return;
 
-                    // Expand the off-screen window to the full document height so every probed
-                    // element is actually inside the Trident viewport when we paint it.
-                    int contentH = 1200;
-                    try
-                    {
-                        object h = browser.InvokeScript("eval", new object[]
-                        {
-                            "(document.documentElement ? Math.max(document.documentElement.scrollHeight, document.body.scrollHeight) : 1200)"
-                        });
-                        contentH = Convert.ToInt32(h, CultureInfo.InvariantCulture);
-                    }
-                    catch { }
-                    contentH = Math.Max(768, Math.Min(4096, contentH + 80));
-
+                    // Move the off-screen window into a technically visible state so Trident paints
                     window.Left = -4000;
                     window.Top = -4000;
-                    window.Height = contentH;
                     window.Visibility = Visibility.Visible;
                     browser.UpdateLayout();
 
@@ -322,60 +309,117 @@ namespace MdViewer
         }
 
         /// <summary>
-        /// Renders the current WebBrowser content into an off-screen DIB via IViewObject::Draw and
-        /// reports how many dark pixels each element rect from the JS diagnostics contains.
-        /// A count of zero means the text was laid out but not painted.
+        /// Renders the current WebBrowser content into an off-screen DIB via IViewObject::Draw,
+        /// once per probed element (scrolling it into view first), and reports how many dark
+        /// pixels land inside each element's rectangle. A count of zero means the text was
+        /// laid out but not painted.
         /// </summary>
         private static string TryCountDarkPixels(System.Windows.Controls.WebBrowser browser, string diag)
         {
             if (browser == null || string.IsNullOrEmpty(diag))
                 return "pixelProbe=skipped";
 
-            int vpW = 1024, vpH = 768;
-            var vpMatch = System.Text.RegularExpressions.Regex.Match(diag, @"viewport=(\d+)x(\d+)");
-            if (vpMatch.Success)
+            var sb = new StringBuilder(512);
+            sb.AppendLine("pixelProbe=start");
+
+            // (label, tagName, index) triples to probe
+            var targets = new List<Tuple<string, string, int>>();
+            var codeMatches = System.Text.RegularExpressions.Regex.Matches(diag, @"code\[(\d+)\] rect=");
+            foreach (System.Text.RegularExpressions.Match m in codeMatches)
             {
-                int.TryParse(vpMatch.Groups[1].Value, out vpW);
-                int.TryParse(vpMatch.Groups[2].Value, out vpH);
+                targets.Add(Tuple.Create("code[" + m.Groups[1].Value + "]", "code", int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture)));
             }
-            if (vpW <= 0 || vpH <= 0 || vpW > 4096 || vpH > 4096)
-                return "pixelProbe=invalid-viewport";
-
-            byte[] pixels = RenderBrowserToPixels(browser, vpW, vpH);
-            if (pixels == null)
-                return "pixelProbe=render-failed";
-
-            var sb = new StringBuilder(256);
-            var rectMatches = System.Text.RegularExpressions.Regex.Matches(diag, @"(code\[\d+\]|mark0)\s+rect=(\d+),(\d+),(\d+),(\d+)");
-            if (rectMatches.Count == 0)
+            if (diag.IndexOf("mark0 rect=", StringComparison.Ordinal) >= 0)
             {
-                sb.AppendLine("pixelProbe=no-rects-found");
-                return sb.ToString();
+                targets.Add(Tuple.Create("mark0", "mark", 0));
+            }
+            if (targets.Count == 0)
+            {
+                sb.AppendLine("pixelProbe=no-targets");
+                return sb.ToString().TrimEnd('\n', '\r');
             }
 
-            foreach (System.Text.RegularExpressions.Match m in rectMatches)
+            foreach (var target in targets)
             {
-                string label = m.Groups[1].Value;
-                int x = int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture);
-                int y = int.Parse(m.Groups[3].Value, CultureInfo.InvariantCulture);
-                int w = int.Parse(m.Groups[4].Value, CultureInfo.InvariantCulture);
-                int h = int.Parse(m.Groups[5].Value, CultureInfo.InvariantCulture);
-                int dark = CountDarkPixels(pixels, vpW, vpH, x + 2, y + 2, w - 4, h - 4);
-                sb.AppendLine("darkPx " + label + "=" + dark.ToString(CultureInfo.InvariantCulture));
+                try
+                {
+                    string js =
+                        "(function(){var els=document.getElementsByTagName('" + target.Item2 + "');" +
+                        "var el=els[" + target.Item3.ToString(CultureInfo.InvariantCulture) + "];" +
+                        "if(!el)return 'missing';" +
+                        "el.scrollIntoView(true);window.scrollBy(0,-2);" +
+                        "var r=el.getBoundingClientRect();" +
+                        "return (window.innerWidth||1024)+'x'+(window.innerHeight||768)+';'" +
+                        "+Math.round(r.left)+','+Math.round(r.top)+','+Math.round(r.width)+','+Math.round(r.height);})()";
+                    object res = browser.InvokeScript("eval", new object[] { js });
+                    string val = Convert.ToString(res, CultureInfo.InvariantCulture);
+                    if (string.IsNullOrEmpty(val) || val == "missing")
+                    {
+                        sb.AppendLine("darkPx " + target.Item1 + "=missing");
+                        continue;
+                    }
+                    var parts = val.Split(';');
+                    if (parts.Length != 2)
+                    {
+                        sb.AppendLine("darkPx " + target.Item1 + "=bad-probe(" + val + ")");
+                        continue;
+                    }
+                    var vp = parts[0].Split('x');
+                    int vpW, vpH;
+                    if (!int.TryParse(vp[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out vpW) ||
+                        !int.TryParse(vp[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out vpH) ||
+                        vpW <= 0 || vpH <= 0 || vpW > 4096 || vpH > 4096)
+                    {
+                        sb.AppendLine("darkPx " + target.Item1 + "=bad-viewport(" + val + ")");
+                        continue;
+                    }
+                    var rc = parts[1].Split(',');
+                    if (rc.Length != 4)
+                    {
+                        sb.AppendLine("darkPx " + target.Item1 + "=bad-rect(" + val + ")");
+                        continue;
+                    }
+                    int x = int.Parse(rc[0], CultureInfo.InvariantCulture);
+                    int y = int.Parse(rc[1], CultureInfo.InvariantCulture);
+                    int w = int.Parse(rc[2], CultureInfo.InvariantCulture);
+                    int h = int.Parse(rc[3], CultureInfo.InvariantCulture);
+
+                    string err;
+                    byte[] pixels = RenderBrowserToPixels(browser, vpW, vpH, out err);
+                    if (pixels == null)
+                    {
+                        sb.AppendLine("darkPx " + target.Item1 + "=render-failed(" + err + ")");
+                        continue;
+                    }
+                    int dark = CountDarkPixels(pixels, vpW, vpH, x + 2, y + 2, w - 4, h - 4);
+                    sb.AppendLine("darkPx " + target.Item1 + "=" + dark.ToString(CultureInfo.InvariantCulture) +
+                                  " (rect " + x + "," + y + "," + w + "," + h + " vp " + vpW + "x" + vpH + ")");
+                }
+                catch (Exception ex)
+                {
+                    sb.AppendLine("darkPx " + target.Item1 + "=exception(" + ex.Message + ")");
+                }
             }
 
             return sb.ToString().TrimEnd('\n', '\r');
         }
 
-        private static byte[] RenderBrowserToPixels(System.Windows.Controls.WebBrowser browser, int width, int height)
+        private static byte[] RenderBrowserToPixels(System.Windows.Controls.WebBrowser browser, int width, int height, out string error)
         {
+            error = null;
             object doc = browser.Document;
             if (doc == null)
+            {
+                error = "doc-null";
                 return null;
+            }
 
             IntPtr pUnk = Marshal.GetIUnknownForObject(doc);
             if (pUnk == IntPtr.Zero)
+            {
+                error = "get-iunknown-failed";
                 return null;
+            }
 
             IntPtr pVO = IntPtr.Zero;
             try
@@ -383,7 +427,10 @@ namespace MdViewer
                 Guid iid = IidIViewObject;
                 int hr = Marshal.QueryInterface(pUnk, ref iid, out pVO);
                 if (hr != 0 || pVO == IntPtr.Zero)
+                {
+                    error = "query-interface-hr=0x" + hr.ToString("X8", CultureInfo.InvariantCulture);
                     return null;
+                }
             }
             finally
             {
@@ -399,6 +446,12 @@ namespace MdViewer
             try
             {
                 hdcMem = CreateCompatibleDC(IntPtr.Zero);
+                if (hdcMem == IntPtr.Zero)
+                {
+                    error = "create-compatible-dc-failed";
+                    return null;
+                }
+
                 var bmi = new BITMAPINFO();
                 bmi.bmiHeader.biSize = (uint)Marshal.SizeOf(typeof(BITMAPINFOHEADER));
                 bmi.bmiHeader.biWidth = width;
@@ -411,7 +464,10 @@ namespace MdViewer
                 IntPtr ppvBits;
                 hdibSection = CreateDIBSection(hdcMem, ref bmi, 0 /* DIB_RGB_COLORS */, out ppvBits, IntPtr.Zero, 0);
                 if (hdibSection == IntPtr.Zero || ppvBits == IntPtr.Zero)
+                {
+                    error = "create-dib-section-failed";
                     return null;
+                }
                 oldObj = SelectObject(hdcMem, hdibSection);
 
                 var bounds = new ProbeRect
@@ -423,7 +479,12 @@ namespace MdViewer
                 };
 
                 // DVASPECT_CONTENT = 1, lindex = -1 (all levels)
-                vo.Draw(1, -1, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, hdcMem, ref bounds, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+                int hr = vo.Draw(1, -1, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, hdcMem, ref bounds, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+                if (hr != 0)
+                {
+                    error = "draw-hr=0x" + hr.ToString("X8", CultureInfo.InvariantCulture);
+                    return null;
+                }
 
                 var pixels = new byte[width * height * 4];
                 Marshal.Copy(ppvBits, pixels, 0, pixels.Length);
@@ -431,7 +492,7 @@ namespace MdViewer
             }
             finally
             {
-                if (oldObj != IntPtr.Zero) SelectObject(hdcMem, oldObj);
+                if (oldObj != IntPtr.Zero && hdcMem != IntPtr.Zero) SelectObject(hdcMem, oldObj);
                 if (hdibSection != IntPtr.Zero) DeleteObject(hdibSection);
                 if (hdcMem != IntPtr.Zero) DeleteDC(hdcMem);
             }
