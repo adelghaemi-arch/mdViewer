@@ -29,28 +29,27 @@ jobs:
           $out = (Join-Path (Resolve-Path "dist").Path "preview.html")
           $p = Start-Process -FilePath $exe -ArgumentList @($sample, "--preview-check", "-o", $out) -Wait -PassThru
           Write-Host "preview-check exit=$($p.ExitCode)"
-          Get-Item $out | Format-List Length
+          (Get-Item $out).Length | ForEach-Object { Write-Host "bytes=$_" }
 
-      - name: Screenshot preview with headless Edge (Chromium)
-        shell: pwsh
-        run: |
-          $outDir = (Resolve-Path "dist").Path
-          $html = Join-Path $outDir "preview.html"
-          $edge = @(
-            "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe",
-            "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe"
-          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
-          if (-not $edge) { Write-Host "Edge not found; skipping screenshot"; exit 0 }
-          $img = Join-Path $outDir "preview-edge.png"
-          & $edge --headless=new --disable-gpu --hide-scrollbars --window-size=1400,4200 --screenshot="$img" "file:///$($html -replace '\\','/')"
-          Start-Sleep -Seconds 3
-          if (Test-Path $img) { Get-Item $img | Format-List Length } else { Write-Host "screenshot missing" }
-
-      - name: Upload preview artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: preview-dump
-          path: |
-            dist/preview.html
-            dist/preview-edge.png
-          if-no-files-found: warn
+          Write-Host "==== inline-code occurrences ===="
+          Select-String -Path $out -Pattern "inline-code" | ForEach-Object { $_.Line }
+          Write-Host "==== code tag raw bytes ===="
+          $text = Get-Content $out -Raw
+          $idx = 0
+          while (($idx = $text.IndexOf("md-inline-code", $idx, [System.StringComparison]::Ordinal)) -ge 0) {
+            $start = [Math]::Max(0, $idx - 80)
+            $len = [Math]::Min(160, $text.Length - $start)
+            Write-Host ("..." + $text.Substring($start, $len).Replace("`r", "\\r").Replace("`n", "\\n"))
+            Write-Host "----"
+            $idx += 1
+          }
+          Write-Host "==== mark occurrences (first 3) ===="
+          $idx = 0; $n = 0
+          while (($idx = $text.IndexOf("<mark", $idx, [System.StringComparison]::Ordinal)) -ge 0 -and $n -lt 3) {
+            Write-Host ("..." + $text.Substring([Math]::Max(0, $idx - 30), 120).Replace("`r", "\\r").Replace("`n", "\\n"))
+            Write-Host "----"
+            $idx += 1; $n++
+          }
+          Write-Host "==== table-wrap first occurrence ===="
+          $ti = $text.IndexOf("table-wrap")
+          if ($ti -ge 0) { Write-Host $text.Substring([Math]::Max(0, $ti - 60), 300).Replace("`r", "\\r").Replace("`n", "\\n") }
