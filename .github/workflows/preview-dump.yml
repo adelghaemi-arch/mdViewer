@@ -1,0 +1,53 @@
+name: Preview Dump (debug)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  dump:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Build MdViewer (.NET Framework 4.5 Release)
+        shell: pwsh
+        run: msbuild MdViewer.sln /p:Configuration=Release /p:Platform="Any CPU" /v:minimal
+
+      - name: Generate preview-check HTML from the tables sample
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $exe = (Resolve-Path "MdViewer/bin/Release/MdViewer.exe").Path
+          $sample = (Resolve-Path "Samples/جداول-پیشرفته.md").Path
+          $out = (Join-Path (Resolve-Path "dist").Path "preview.html")
+          $p = Start-Process -FilePath $exe -ArgumentList @($sample, "--preview-check", "-o", $out) -Wait -PassThru
+          Write-Host "preview-check exit=$($p.ExitCode)"
+          Get-Item $out | Format-List Length
+
+      - name: Screenshot preview with headless Edge (Chromium)
+        shell: pwsh
+        run: |
+          $outDir = (Resolve-Path "dist").Path
+          $html = Join-Path $outDir "preview.html"
+          $edge = @(
+            "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe",
+            "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe"
+          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $edge) { Write-Host "Edge not found; skipping screenshot"; exit 0 }
+          $img = Join-Path $outDir "preview-edge.png"
+          & $edge --headless=new --disable-gpu --hide-scrollbars --window-size=1400,4200 --screenshot="$img" "file:///$($html -replace '\\','/')"
+          Start-Sleep -Seconds 3
+          if (Test-Path $img) { Get-Item $img | Format-List Length } else { Write-Host "screenshot missing" }
+
+      - name: Upload preview artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: preview-dump
+          path: |
+            dist/preview.html
+            dist/preview-edge.png
+          if-no-files-found: warn
