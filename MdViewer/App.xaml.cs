@@ -1,6 +1,7 @@
 using System;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Collections.Generic;
@@ -204,6 +205,47 @@ namespace MdViewer
                     catch (Exception ex)
                     {
                         diag = (diag ?? "no-diagnostics") + "\npixel-probe-error=" + ex.Message;
+                    }
+
+                    try
+                    {
+                        var fams = System.Windows.Media.Fonts.SystemFontFamilies
+                            .Select(f => f.Source)
+                            .OrderBy(x => x, StringComparer.OrdinalIgnoreCase)
+                            .ToList();
+                        var sb2 = new StringBuilder(512);
+                        sb2.AppendLine("--- wpf-fonts (" + fams.Count.ToString(CultureInfo.InvariantCulture) + ") ---");
+                        foreach (var name in new[] { "Consolas", "Tahoma", "Courier New", "Cascadia Mono", "Vazirmatn", "Vazirmatn FD", "Segoe UI", "Times New Roman", "Arial", "Calibri" })
+                        {
+                            bool has = fams.Any(s => string.Equals(s, name, StringComparison.OrdinalIgnoreCase));
+                            sb2.AppendLine("wpf-has-" + name.Replace(' ', '_') + "=" + (has ? "1" : "0"));
+                        }
+                        foreach (var name in new[] { "Consolas", "Tahoma", "Courier New", "Cascadia Mono", "Vazirmatn FD" })
+                        {
+                            try
+                            {
+                                var tf = new System.Windows.Media.Typeface(
+                                    new System.Windows.Media.FontFamily(name),
+                                    System.Windows.FontStyles.Normal,
+                                    System.Windows.FontWeights.Normal,
+                                    System.Windows.FontStretches.Normal);
+                                var ft = new System.Windows.Media.FormattedText(
+                                    "42ms کد",
+                                    CultureInfo.InvariantCulture,
+                                    System.Windows.FlowDirection.LeftToRight,
+                                    tf, 16.0, System.Windows.Media.Brushes.Black);
+                                sb2.AppendLine("wpf-measure-" + name.Replace(' ', '_') + "=" + ft.Width.ToString("0.0", CultureInfo.InvariantCulture));
+                            }
+                            catch (Exception ex)
+                            {
+                                sb2.AppendLine("wpf-measure-" + name.Replace(' ', '_') + "-error=" + ex.Message);
+                            }
+                        }
+                        diag += "\n" + sb2.ToString();
+                    }
+                    catch (Exception ex)
+                    {
+                        diag += "\nwpf-fonts-error=" + ex.Message;
                     }
 
                     try

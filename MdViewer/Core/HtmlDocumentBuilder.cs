@@ -117,6 +117,12 @@ namespace MdViewer.Core
             // stack local-only; embedded Vazirmatn stays last as a pure bonus.
             sb.Append("section.doc pre { font-size: 0.86em !important; font-family: Consolas, 'Courier New', Tahoma, monospace !important; direction: ltr !important; text-align: left !important; }");
             sb.Append("section.doc pre code, section.doc code.md-inline-code, section.doc code { font-family: Consolas, 'Cascadia Mono', 'Courier New', Tahoma, ").Append(fontStackCss).AppendLine(" !important; }");
+            // Nuclear pin: inline-code text must ALWAYS paint. template.html next to the exe is
+            // user-editable; a user rule that paints code with the same color as its pill would
+            // otherwise win by source order. This block is the LAST <style> in the document and
+            // uses high-specificity + !important to defeat any such override.
+            sb.AppendLine("section.doc code, section.doc td code, section.doc th code, section.doc blockquote code, section.doc code.md-inline-code { color: #be123c !important; background: #f1f4f9 !important; }");
+            sb.AppendLine("[data-theme=\"dark\"] section.doc code, [data-theme=\"dark\"] section.doc td code, [data-theme=\"dark\"] section.doc th code, [data-theme=\"dark\"] section.doc blockquote code, [data-theme=\"dark\"] section.doc code.md-inline-code { color: #fda4af !important; background: #1b2635 !important; }");
 
             // Direction-aware alignment for tables, lists, blockquotes, alerts, and sidebar border
             sb.Append("th, td { text-align: ").Append(align).AppendLine("; }");
