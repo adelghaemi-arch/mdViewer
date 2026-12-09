@@ -843,13 +843,13 @@ blockquote {
 }
 code {
   background: #f1f4f9;
-  color: #be123c;
+  color: #be123c !important;
   padding: 2px 7px;
   border-radius: 6px;
 }
 [data-theme=""dark""] code {
   background: #1b2635;
-  color: #fda4af;
+  color: #fda4af !important;
 }
 pre {
   background: #f1f4f9;
