@@ -265,6 +265,17 @@ namespace MdViewer
         [DllImport("gdi32.dll")]
         private static extern bool DeleteObject(IntPtr hObject);
 
+        [DllImport("user32.dll")]
+        private static extern IntPtr SendMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        private static extern bool GetClientRect(IntPtr hWnd, out ProbeRect lpRect);
+
+        private const uint WM_PRINT = 0x0317;
+        private const int PRF_CLIENT = 0x4;
+        private const int PRF_ERASEBKGND = 0x8;
+        private const int PRF_CHILDREN = 0x10;
+
         [StructLayout(LayoutKind.Sequential)]
         private struct BITMAPINFOHEADER
         {
@@ -407,38 +418,33 @@ namespace MdViewer
         private static byte[] RenderBrowserToPixels(System.Windows.Controls.WebBrowser browser, int width, int height, out string error)
         {
             error = null;
-            object doc = browser.Document;
-            if (doc == null)
-            {
-                error = "doc-null";
-                return null;
-            }
-
-            IntPtr pUnk = Marshal.GetIUnknownForObject(doc);
-            if (pUnk == IntPtr.Zero)
-            {
-                error = "get-iunknown-failed";
-                return null;
-            }
-
-            IntPtr pVO = IntPtr.Zero;
+            IntPtr hwnd = IntPtr.Zero;
             try
             {
-                Guid iid = IidIViewObject;
-                int hr = Marshal.QueryInterface(pUnk, ref iid, out pVO);
-                if (hr != 0 || pVO == IntPtr.Zero)
-                {
-                    error = "query-interface-hr=0x" + hr.ToString("X8", CultureInfo.InvariantCulture);
-                    return null;
-                }
+                var host = browser as System.Windows.Interop.HwndHost;
+                if (host != null)
+                    hwnd = host.Handle;
             }
-            finally
+            catch (Exception ex)
             {
-                Marshal.Release(pUnk);
+                error = "gethwnd-exception(" + ex.Message + ")";
+                return null;
             }
 
-            var vo = (ITridentViewObject)Marshal.GetObjectForIUnknown(pVO);
-            Marshal.Release(pVO);
+            if (hwnd == IntPtr.Zero)
+            {
+                error = "hwnd-zero";
+                return null;
+            }
+
+            ProbeRect clientRect;
+            GetClientRect(hwnd, out clientRect);
+            int clientW = clientRect.right - clientRect.left;
+            int clientH = clientRect.bottom - clientRect.top;
+            if (clientW <= 0) clientW = width;
+            if (clientH <= 0) clientH = height;
+            clientW = Math.Min(clientW, width);
+            clientH = Math.Min(clientH, height);
 
             IntPtr hdcMem = IntPtr.Zero;
             IntPtr hdibSection = IntPtr.Zero;
@@ -454,12 +460,12 @@ namespace MdViewer
 
                 var bmi = new BITMAPINFO();
                 bmi.bmiHeader.biSize = (uint)Marshal.SizeOf(typeof(BITMAPINFOHEADER));
-                bmi.bmiHeader.biWidth = width;
-                bmi.bmiHeader.biHeight = -height; // top-down
+                bmi.bmiHeader.biWidth = clientW;
+                bmi.bmiHeader.biHeight = -clientH; // top-down
                 bmi.bmiHeader.biPlanes = 1;
                 bmi.bmiHeader.biBitCount = 32;
                 bmi.bmiHeader.biCompression = 0; // BI_RGB
-                bmi.bmiHeader.biSizeImage = (uint)(width * height * 4);
+                bmi.bmiHeader.biSizeImage = (uint)(clientW * clientH * 4);
 
                 IntPtr ppvBits;
                 hdibSection = CreateDIBSection(hdcMem, ref bmi, 0 /* DIB_RGB_COLORS */, out ppvBits, IntPtr.Zero, 0);
@@ -470,23 +476,15 @@ namespace MdViewer
                 }
                 oldObj = SelectObject(hdcMem, hdibSection);
 
-                var bounds = new ProbeRect
+                // Ask the hosted Trident control to print itself into our memory DC.
+                IntPtr result = SendMessage(hwnd, WM_PRINT, hdcMem, (IntPtr)(PRF_CLIENT | PRF_CHILDREN | PRF_ERASEBKGND));
+                if (result == IntPtr.Zero)
                 {
-                    left = 0,
-                    top = 0,
-                    right = width,
-                    bottom = height
-                };
-
-                // DVASPECT_CONTENT = 1, lindex = -1 (all levels)
-                int hr = vo.Draw(1, -1, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, hdcMem, ref bounds, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
-                if (hr != 0)
-                {
-                    error = "draw-hr=0x" + hr.ToString("X8", CultureInfo.InvariantCulture);
-                    return null;
+                    // Some Trident hosts respond better to WM_PRINTCLIENT.
+                    result = SendMessage(hwnd, 0x0318 /* WM_PRINTCLIENT */, hdcMem, (IntPtr)(PRF_CLIENT | PRF_ERASEBKGND));
                 }
 
-                var pixels = new byte[width * height * 4];
+                var pixels = new byte[clientW * clientH * 4];
                 Marshal.Copy(ppvBits, pixels, 0, pixels.Length);
                 return pixels;
             }
