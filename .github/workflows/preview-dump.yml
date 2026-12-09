@@ -29,10 +29,10 @@ jobs:
           $diag = (Join-Path (Resolve-Path "dist").Path "livedom.txt")
           $p = Start-Process -FilePath $exe -ArgumentList @("`"$sample`"", "--live-dom-check", "-o", "`"$diag`"") -Wait -PassThru -NoNewWindow
           Write-Host "live-dom-check exit=$($p.ExitCode)"
-          if (Test-Path $diag) {
-            Get-Content $diag -Raw | ForEach-Object { Write-Host "==== livedom.txt ====" ; Write-Host $_ }
+            if (Test-Path $diag) {
+            Get-Content $diag -Raw | ForEach-Object { Write-Host "==== livedom.txt (head) ====" ; Write-Host ($_.Substring(0, [Math]::Min(3000, $_.Length))) }
             foreach ($ln in (Get-Content $diag -Encoding UTF8)) {
-              if ($ln.Trim()) { Write-Host "::error file=livedom::$($ln.Trim())" }
+              if ($ln -match 'darkPx|pixelProbe|mark0|viewport|error|exception') { Write-Host "::error file=livedom::$($ln.Trim())" }
             }
           } else {
             Write-Host "::error file=livedom::diag file was not created; exit=$($p.ExitCode)"

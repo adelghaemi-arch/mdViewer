@@ -151,9 +151,23 @@ namespace MdViewer
                 {
                     if (finished) return;
 
-                    // Move the off-screen window into a technically visible state so Trident paints
+                    // Expand the off-screen window to the full document height so every probed
+                    // element is actually inside the Trident viewport when we paint it.
+                    int contentH = 1200;
+                    try
+                    {
+                        object h = browser.InvokeScript("eval", new object[]
+                        {
+                            "(document.documentElement ? Math.max(document.documentElement.scrollHeight, document.body.scrollHeight) : 1200)"
+                        });
+                        contentH = Convert.ToInt32(h, CultureInfo.InvariantCulture);
+                    }
+                    catch { }
+                    contentH = Math.Max(768, Math.Min(4096, contentH + 80));
+
                     window.Left = -4000;
                     window.Top = -4000;
+                    window.Height = contentH;
                     window.Visibility = Visibility.Visible;
                     browser.UpdateLayout();
 
