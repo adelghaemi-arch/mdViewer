@@ -29,34 +29,12 @@ jobs:
           $out = (Join-Path (Resolve-Path "dist").Path "preview.html")
           $p = Start-Process -FilePath $exe -ArgumentList @($sample, "--preview-check", "-o", $out) -Wait -PassThru
           Write-Host "preview-check exit=$($p.ExitCode) bytes=$((Get-Item $out).Length)"
-          ::error file=preview.html::hasDynamic=$((Get-Content $out -Raw).Contains('id="mdv-dynamic-style"'))
+          Write-Host "::error file=preview.html::hasDynamic=$((Get-Content $out -Raw).Contains('id="mdv-dynamic-style"'))"
 
           # Build a diagnostic copy: append an ES5 diagnostic script before </body>
           $html = Get-Content $out -Raw -Encoding UTF8
-          $diag = @'
-          <script>
-          window.addEventListener('load', function () {
-            var out = [];
-            function cs(el) { return el.currentStyle || window.getComputedStyle(el, null); }
-            var codes = document.querySelectorAll('code');
-            out.push('codeCount=' + codes.length);
-            for (var i = 0; i < Math.min(codes.length, 4); i++) {
-              var c = codes[i], s = cs(c), r = c.getBoundingClientRect();
-              out.push('code[' + i + '] text=[' + (c.innerText || c.textContent) + '] w=' + Math.round(r.width) +
-                ' color=' + s.color + ' bg=' + s.backgroundColor + ' font=' + s.fontFamily +
-                ' size=' + s.fontSize + ' weight=' + s.fontWeight + ' display=' + s.display);
-            }
-            var bodyCS = cs(document.body);
-            out.push('body font=' + bodyCS.fontFamily + ' size=' + bodyCS.fontSize + ' weight=' + bodyCS.fontWeight);
-            var marks = document.querySelectorAll('mark');
-            out.push('markCount=' + marks.length);
-            var pre = document.createElement('pre');
-            pre.id = 'mdvdiag';
-            pre.textContent = 'MDVDIAG\n' + out.join('\n');
-            document.body.appendChild(pre);
-          }, false);
-          </script>
-'@
+          $b64 = 'PHNjcmlwdD4Kd2luZG93LmFkZEV2ZW50TGlzdGVuZXIoJ2xvYWQnLCBmdW5jdGlvbiAoKSB7CiAgdmFyIG91dCA9IFtdOwogIGZ1bmN0aW9uIGNzKGVsKSB7IHJldHVybiBlbC5jdXJyZW50U3R5bGUgfHwgd2luZG93LmdldENvbXB1dGVkU3R5bGUoZWwsIG51bGwpOyB9CiAgdmFyIGNvZGVzID0gZG9jdW1lbnQucXVlcnlTZWxlY3RvckFsbCgnY29kZScpOwogIG91dC5wdXNoKCdjb2RlQ291bnQ9JyArIGNvZGVzLmxlbmd0aCk7CiAgZm9yICh2YXIgaSA9IDA7IGkgPCBNYXRoLm1pbihjb2Rlcy5sZW5ndGgsIDQpOyBpKyspIHsKICAgIHZhciBjID0gY29kZXNbaV0sIHMgPSBjcyhjKSwgciA9IGMuZ2V0Qm91bmRpbmdDbGllbnRSZWN0KCk7CiAgICBvdXQucHVzaCgnY29kZVsnICsgaSArICddIHRleHQ9WycgKyAoYy5pbm5lclRleHQgfHwgYy50ZXh0Q29udGVudCkgKyAnXSB3PScgKyBNYXRoLnJvdW5kKHIud2lkdGgpICsKICAgICAgJyBjb2xvcj0nICsgcy5jb2xvciArICcgYmc9JyArIHMuYmFja2dyb3VuZENvbG9yICsgJyBmb250PScgKyBzLmZvbnRGYW1pbHkgKwogICAgICAnIHNpemU9JyArIHMuZm9udFNpemUgKyAnIHdlaWdodD0nICsgcy5mb250V2VpZ2h0ICsgJyBkaXNwbGF5PScgKyBzLmRpc3BsYXkpOwogIH0KICB2YXIgYm9keUNTID0gY3MoZG9jdW1lbnQuYm9keSk7CiAgb3V0LnB1c2goJ2JvZHkgZm9udD0nICsgYm9keUNTLmZvbnRGYW1pbHkgKyAnIHNpemU9JyArIGJvZHlDUy5mb250U2l6ZSArICcgd2VpZ2h0PScgKyBib2R5Q1MuZm9udFdlaWdodCk7CiAgdmFyIG1hcmtzID0gZG9jdW1lbnQucXVlcnlTZWxlY3RvckFsbCgnbWFyaycpOwogIG91dC5wdXNoKCdtYXJrQ291bnQ9JyArIG1hcmtzLmxlbmd0aCk7CiAgdmFyIHByZSA9IGRvY3VtZW50LmNyZWF0ZUVsZW1lbnQoJ3ByZScpOwogIHByZS5pZCA9ICdtZHZkaWFnJzsKICBwcmUudGV4dENvbnRlbnQgPSAnTURWRElBR1xuJyArIG91dC5qb2luKCdcbicpOwogIGRvY3VtZW50LmJvZHkuYXBwZW5kQ2hpbGQocHJlKTsKfSwgZmFsc2UpOwo8L3NjcmlwdD4K'
+          $diag = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($b64))
           $idx = $html.LastIndexOf('</body>', [System.StringComparison]::OrdinalIgnoreCase)
           $html2 = $html.Substring(0, $idx) + $diag + $html.Substring($idx)
           $diagOut = Join-Path (Resolve-Path "dist").Path "preview_diag.html"
